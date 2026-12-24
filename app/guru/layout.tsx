@@ -4,10 +4,8 @@ import React, { useState, useEffect, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import GuruTopBar from "@/components/guru/GuruTopBar";
-import DevTestingToolbar from "@/components/dev/DevTestingToolbar";
 import FullScreenLoader from "@/components/ui/full-screen-loader";
 import LiburPauseScreen from "@/components/absensi/libur-pause-screen";
-import { getDevTestingConfigClient } from "@/lib/testing-mode";
 import {
   getStatusOperasionalHariIni,
   StatusOperasionalHariIni,
@@ -73,8 +71,7 @@ export default function GuruLayout({
     }
   }, [pathname]);
 
-  const testConfig = getDevTestingConfigClient();
-  const isHolidayPause = !testConfig.isActive && Boolean(statusOperasional && !statusOperasional.isOperasional);
+  const isHolidayPause = Boolean(statusOperasional && !statusOperasional.isOperasional);
   const isDirectUrlSubpage = pathname !== "/guru" && !pathname.startsWith("/guru/pengaturan");
 
   // Tahan tampilan dengan FullScreenLoader jika status autentikasi ATAU status operasional belum ter-resolve.
@@ -83,7 +80,7 @@ export default function GuruLayout({
     isLoading ||
     !isAuthenticated ||
     user?.role !== "guru" ||
-    (statusOperasional === null && !testConfig.isActive)
+    statusOperasional === null
   ) {
     return <FullScreenLoader bgClass="bg-[#EEF2F7]" />;
   }
@@ -111,9 +108,6 @@ export default function GuruLayout({
             children
           )}
         </main>
-
-        {/* Panel Pengujian Fleksibel */}
-        <DevTestingToolbar />
       </div>
     </div>
   );

@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import PageHeader from "@/components/ui/page-header";
 import Button from "@/components/ui/button";
 import { verifikasiLokasiSekolah } from "@/actions/pengaturan";
-import { getDevTestingConfigClient } from "@/lib/testing-mode";
 import { getAccurateCurrentPosition } from "@/lib/client-geo";
 
 type ScanState = "IDLE" | "SCANNING" | "SUCCESS" | "FAIL";
@@ -28,15 +27,6 @@ export default function PresensiPulangLokasiPage() {
     setScanState("SCANNING");
     setErrorMsg("");
     setGpsAccuracy(null);
-
-    const testConfig = getDevTestingConfigClient();
-    if (testConfig.isActive && testConfig.bypassGps) {
-      // Dev testing bypass GPS
-      sessionStorage.setItem("pulang_lat", "-6.200000");
-      sessionStorage.setItem("pulang_lng", "106.816666");
-      setScanState("SUCCESS");
-      return;
-    }
 
     try {
       // Ambil posisi dengan stabilisasi sinyal satelit (maksimal tunggu 3.5 detik atau akurasi <= 25m)

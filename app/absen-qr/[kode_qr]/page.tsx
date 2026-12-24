@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { validasiQrMengajar } from "@/actions/presensi";
-import { getDevTestingConfigClient } from "@/lib/testing-mode";
 import Button from "@/components/ui/button";
 import PageHeader from "@/components/ui/page-header";
 

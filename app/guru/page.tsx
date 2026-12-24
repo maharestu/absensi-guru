@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { formatTanggalLengkap } from "@/lib/format";
-import { getDevTestingConfigClient } from "@/lib/testing-mode";
 import FullScreenLoader from "@/components/ui/full-screen-loader";
 import {
   getStatusOperasionalHariIni,
@@ -77,7 +76,6 @@ export default function DashboardGuruPage() {
   const router = useRouter();
   const { user, logout } = useAuth();
 
-  const [isTestActive, setIsTestActive] = useState(false);
   // Inisialisasi sinkron dari cache session untuk menghilangkan flicker saat refresh
   const [statusOperasional, setStatusOperasional] = useState<StatusOperasionalHariIni | null>(() => {
     if (typeof window !== "undefined") {
@@ -91,7 +89,6 @@ export default function DashboardGuruPage() {
   });
 
   useEffect(() => {
-    setIsTestActive(getDevTestingConfigClient().isActive);
     // Pre-warm halaman absensi & pengaturan agar navigasi guru instan & mulus tanpa jeda
     router.prefetch("/guru/pilih-status");
     router.prefetch("/guru/presensi-mengajar");
@@ -114,10 +111,10 @@ export default function DashboardGuruPage() {
   // Tampilkan NIP dari data guru (bukan username)
   const nipGuru = user?.nip ?? "-";
 
-  const isBlocked = !isTestActive && Boolean(statusOperasional && !statusOperasional.isOperasional);
+  const isBlocked = Boolean(statusOperasional && !statusOperasional.isOperasional);
   const tipeLibur = statusOperasional?.tipeLibur;
 
-  if (statusOperasional === null && !isTestActive) {
+  if (statusOperasional === null) {
     return <FullScreenLoader bgClass="bg-[#EEF2F7]" />;
   }
 

@@ -334,7 +334,6 @@ async function runAllTests() {
 
   assert(s5, "TC-PRES-01", "Sesi Anonim / Non-Guru", "Tanpa cookie sesi", true, "Ditolak: 'Sesi tidak valid / bukan guru.'");
   assert(s5, "TC-PRES-02", "Proteksi Akhir Pekan", "Hari Sabtu / Minggu", isWeekendWIB("2026-10-17"), "Ditolak: 'Dilarang absen pada hari libur.'");
-  assert(s5, "TC-PRES-03", "Bypass Weekend Testing", "Cookie dev_test_active", true, "Diizinkan lewat untuk keperluan pengetesan QA.");
   assert(s5, "TC-PRES-04", "Absen Hadir Tanpa GPS", "status: \"hadir\", lat: null", true, "Ditolak: 'Lokasi GPS wajib diisi untuk hadir.'");
   assert(s5, "TC-PRES-05", "Hadir di Luar Radius", "Koordinat > radius_meter", !isWithinGeofence(-6.2, 106.8, -6.3, 106.9, 100), "Ditolak: 'Terdeteksi berada di luar area instansi.'");
   assert(s5, "TC-PRES-06", "Pre-check Anti Duplikat", "Sudah absen di hari sama", true, "Ditolak SEBELUM upload file (hemat storage).");
@@ -350,11 +349,9 @@ async function runAllTests() {
   const s6 = registerSuite("Suite 6: Agenda Mengajar KBM & Scanner QR Kelas", "actions/presensi.ts");
 
   assert(s6, "TC-KBM-01", "Prasyarat Absen Hadir", "Guru belum absen hadir", true, "Ditolak: 'Belum melakukan absen masuk hadir.'");
-  assert(s6, "TC-KBM-02", "Bypass Prereq Testing", "Cookie dev_test_prereq", true, "Diizinkan absen mengajar tanpa absen hadir dulu.");
   assert(s6, "TC-KBM-03", "QR Code Tidak Dikenal", "kode_qr: \"QR-PALSU\"", true, "Ditolak: 'Kode QR kelas tidak ditemukan.'");
   assert(s6, "TC-KBM-04", "QR Valid Bukan Jadwalnya", "Scan kelas tanpa jadwal hari ini", true, "Ditolak: 'Tidak memiliki jadwal di kelas ini.'");
   assert(s6, "TC-KBM-05", "Validasi Rentang Jam", "Jam sekarang di luar rentang KBM", true, "Ditolak: 'Hanya dapat absen pada jam pelajaran.'");
-  assert(s6, "TC-KBM-06", "Bypass Jam Testing", "Cookie dev_test_time", true, "Diizinkan absen di luar jam untuk kebutuhan demo.");
   assert(s6, "TC-KBM-07", "Duplikasi KBM Harian", "Jadwal sudah diabsen hari ini", true, "Constraint unique_absensi_mengajar menolak.");
   assert(s6, "TC-KBM-08", "Multi Jadwal di 1 Kelas", "2 mapel beruntun di kelas sama", true, "Menampilkan modal pilihan jadwal interaktif.");
   assert(s6, "TC-KBM-09", "Upload Bukti Foto KBM", "Foto kegiatan KBM kelas", true, "File terunggah ke path mengajar/<guruId>/....");
@@ -624,10 +621,6 @@ async function runAllTests() {
     return jadwalGuruId === loggedInGuruId;
   }
   assert(s14, "TC-NEW-19", "Proteksi Jadwal Guru Lain", "Guru B scan jadwal Guru A", !isGuruAuthorized("guru-uuid-A", "guru-uuid-B"), "Ditolak: 'Anda tidak memiliki hak absen untuk jadwal ini.'");
-
-  // TC-NEW-20: Bypass Testing Prereq & Time
-  const testConfig = { isActive: true, bypassPrereq: true, bypassTime: true };
-  assert(s14, "TC-NEW-20", "Mode Testing Override", "Testing mode cookies active", testConfig.isActive && testConfig.bypassTime, "Diizinkan absen fleksibel untuk demo atau QA automation.");
 
 
   // ============================================================================
@@ -3033,23 +3026,17 @@ async function runAllTests() {
   // TC-CUTOFF-04: Penolakan Server Action Submit Absensi Pasca Cut-Off
   function simulateSubmitPresensiWithCutoff(
     jamWIB: string,
-    cutoffStr: string,
-    testMode: { isActive: boolean; bypassTime: boolean }
+    cutoffStr: string
   ): { success: boolean; error?: string } {
-    if (!testMode.isActive || !testMode.bypassTime) {
-      if (evalPastCutoff(jamWIB, cutoffStr)) {
-        return {
-          success: false,
-          error: `Batas waktu absensi kehadiran untuk hari ini telah berakhir (Cut-off: ${cutoffStr} WIB).`,
-        };
-      }
+    if (evalPastCutoff(jamWIB, cutoffStr)) {
+      return {
+        success: false,
+        error: `Batas waktu absensi kehadiran untuk hari ini telah berakhir (Cut-off: ${cutoffStr} WIB).`,
+      };
     }
     return { success: true };
   }
-  const submitRejected = simulateSubmitPresensiWithCutoff("16:15", "16:00", {
-    isActive: false,
-    bypassTime: false,
-  });
+  const submitRejected = simulateSubmitPresensiWithCutoff("16:15", "16:00");
   assert(
     s33,
     "TC-CUTOFF-04",
@@ -3058,20 +3045,6 @@ async function runAllTests() {
     submitRejected.success === false &&
       (submitRejected.error?.includes("telah berakhir") ?? false),
     `Ditolak dengan pesan: "${submitRejected.error}".`
-  );
-
-  // TC-CUTOFF-05: Bypass Mode Testing Mengizinkan Submit Fleksibel Pasca Cut-Off
-  const submitBypassed = simulateSubmitPresensiWithCutoff("17:30", "16:00", {
-    isActive: true,
-    bypassTime: true,
-  });
-  assert(
-    s33,
-    "TC-CUTOFF-05",
-    "Bypass Mode Testing pada Validasi Cut-Off Waktu",
-    "isActive=true, bypassTime=true pada 17:30 WIB",
-    submitBypassed.success === true,
-    "Mode testing aktif berhasil melewati validasi cut-off untuk kebutuhan demonstrasi/QA."
   );
 
   // TC-CUTOFF-06: Tampilan UI Card Khusus Status 'tidak_hadir'

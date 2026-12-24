@@ -15,7 +15,6 @@ import {
   isWeekendWIB,
 } from "@/lib/date";
 import { getStatusOperasionalHariIni } from "@/actions/pengaturan";
-import { getDevTestingConfigServer } from "@/lib/testing-mode";
 import { isWaktuDalamJadwal, ekstrakTingkatKelas } from "@/lib/monitoring";
 
 export type StatusRuangKelas = "sedang_digunakan" | "kosong";
@@ -73,17 +72,11 @@ export async function getMonitoringKelasRealtime(): Promise<MonitoringKelasRespo
 
   const today = getTodayWIB();
   const nowJam = getJamWIB();
-  let hari = getHariWIB();
-
-  // Dukungan Mode Testing (Simulasi hari jika diaktifkan)
-  const testConfig = await getDevTestingConfigServer();
-  if (testConfig.isActive && testConfig.simDay) {
-    hari = testConfig.simDay.toLowerCase();
-  }
+  const hari = getHariWIB();
 
   // 2. Evaluasi status operasional harian (libur panjang, libur nasional, weekend)
   const statusOp = await getStatusOperasionalHariIni(today);
-  const isOperasional = testConfig.isActive ? true : statusOp.isOperasional;
+  const isOperasional = statusOp.isOperasional;
 
   // 3. Query paralel ke tabel kelas, jadwal hari ini, dan absensi mengajar hari ini
   const [kelasRes, jadwalRes, absensiRes] = await Promise.all([
