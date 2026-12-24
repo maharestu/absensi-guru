@@ -9,7 +9,6 @@ import LiburPauseScreen from "@/components/absensi/libur-pause-screen";
 import { useAuth } from "@/context/AuthContext";
 import { formatTanggalLengkap } from "@/lib/format";
 import { formatJamWIB } from "@/lib/date";
-import { getDevTestingConfigClient } from "@/lib/testing-mode";
 import {
   getStatusOperasionalHariIni,
   StatusOperasionalHariIni,
@@ -123,10 +122,7 @@ export default function PresensiPulangPage() {
     router.push("/guru");
   };
 
-  const testConfig = getDevTestingConfigClient();
-  const isHolidayPause =
-    !testConfig.isActive &&
-    Boolean(statusOperasional && !statusOperasional.isOperasional);
+  const isHolidayPause = Boolean(statusOperasional && !statusOperasional.isOperasional);
 
   if (isHolidayPause && statusOperasional) {
     return (

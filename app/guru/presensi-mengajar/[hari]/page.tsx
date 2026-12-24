@@ -10,7 +10,6 @@ import { getTodayWIB } from "@/lib/date";
 import { useAuth } from "@/context/AuthContext";
 import { JadwalWithDetail } from "@/types/schema";
 import { useRealtimeClock } from "@/hooks/use-realtime-clock";
-import { getDevTestingConfigClient } from "@/lib/testing-mode";
 import {
   getStatusOperasionalHariIni,
   StatusOperasionalHariIni,
@@ -81,11 +80,6 @@ export default function DaftarJadwalHarianPage() {
   const getJadwalStatus = (j: JadwalWithDetail) => {
     if (sudahAbsenIds.includes(j.id)) return "sudah_absen";
 
-    const testConfig = getDevTestingConfigClient();
-    if (testConfig.isActive && testConfig.bypassTime) {
-      return "bisa_absen";
-    }
-
     if (!currentTime) return "loading";
 
     const hariIndex = HARI_ORDER.indexOf(hari.toLowerCase());
@@ -112,8 +106,7 @@ export default function DaftarJadwalHarianPage() {
     router.push(`/guru/presensi-mengajar/scan?jadwal_id=${jadwalId}&hari=${encodeURIComponent(hari)}`);
   };
 
-  const testConfig = getDevTestingConfigClient();
-  const isHolidayPause = !testConfig.isActive && Boolean(statusOperasional && !statusOperasional.isOperasional);
+  const isHolidayPause = Boolean(statusOperasional && !statusOperasional.isOperasional);
 
   if (isHolidayPause && statusOperasional) {
     return (

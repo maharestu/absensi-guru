@@ -17,8 +17,6 @@ Aplikasi web modern berbasis mobile-first dan desktop untuk manajemen **Absensi 
   * **Pemindaian QR Code Kelas:** Memindai kode QR kelas untuk memastikan guru benar-benar berada di ruang kelas terkait.
   * **Validasi Jadwal & Waktu:** Sistem mencocokkan jadwal mengajar aktif hari ini dan membatasi presensi pada rentang jam mulai s.d. selesai.
   * **Unggah Foto KBM:** Mengabadikan kegiatan belajar mengajar di kelas sebagai bukti otentik.
-* **🛠️ Panel Mode Testing (Pengujian Fleksibel):**
-  * Widget simulasi waktu untuk keperluan demo/QA (bisa simulasikan hari Senin–Jumat, bypass jam, dan bypass geofence GPS di luar jam kerja).
 
 ---
 
@@ -81,8 +79,7 @@ absensi-guru/
 │   ├── kelas.ts              # Operasi CRUD kelas dan QR Code
 │   ├── laporan.ts            # Query rekonsiliasi data laporan & status alpa
 │   ├── pengaturan.ts         # Pengaturan titik koordinat GPS & radius sekolah
-│   ├── presensi.ts           # Submit presensi masuk, mengajar, & verifikasi QR
-│   └── testing.ts            # Reset data pengujian guru harian
+│   └── presensi.ts           # Submit presensi masuk, mengajar, & verifikasi QR
 ├── app/                      # Next.js App Router Pages
 │   ├── admin/                # Halaman dashboard, master data, dan import admin
 │   ├── guru/                 # Halaman mobile dashboard presensi guru
@@ -95,7 +92,6 @@ absensi-guru/
 │   └── page.tsx              # Landing page / redirection
 ├── components/               # Komponen UI Reusable
 │   ├── admin/                # Komponen kelola akun, import modal, dll.
-│   ├── dev/                  # Komponen DevTestingToolbar untuk simulasi waktu
 │   ├── guru/                 # Header & navigasi khusus antarmuka guru
 │   ├── kepsek/               # Kartu statistik, modal detail kehadiran, photo overlay
 │   └── ui/                   # Tombol, input, pagination, modal, header standar
@@ -104,8 +100,7 @@ absensi-guru/
 │   ├── geo.ts                # Perhitungan jarak koordinat GPS (Haversine Formula)
 │   ├── session.ts            # Enkripsi & verifikasi token sesi HMAC-SHA256
 │   ├── status.ts             # Mapping warna & label status absensi
-│   ├── storage.ts            # Pengunggahan & penghapusan berkas Supabase Storage
-│   └── testing-mode.ts       # Konfigurasi mode pengujian client & server
+│   └── storage.ts            # Pengunggahan & penghapusan berkas Supabase Storage
 ├── supabase/
 │   └── schema.sql            # Skema lengkap PostgreSQL, tabel, dan ENUM types
 └── types/
@@ -151,21 +146,6 @@ SESSION_SECRET=kunci_rahasia_acak_minimal_32_karakter
 npm run dev
 ```
 Buka peramban di alamat: **`http://localhost:3000`**.
-
----
-
-## 🧪 Panduan Pengujian (Testing Mode)
-
-Aplikasi telah dilengkapi dengan fitur **Mode Testing** agar developer dapat melakukan pengujian kapan saja tanpa terhambat batasan hari libur atau jam sekolah:
-
-1. Buka halaman guru (`/guru`).
-2. Klik tombol mengambang **🛠️ Mode Testing** di pojok kanan bawah.
-3. Aktifkan switch pengujian:
-   * **Simulasi Hari:** Pilih hari (misal *Senin*) untuk memunculkan jadwal mengajar.
-   * **Bypass Jam Mengajar:** Mengizinkan absensi kelas di luar jam pelajaran.
-   * **Bypass GPS:** Mengizinkan absensi tanpa terhalang radius sekolah.
-   * **Reset Absensi:** Menghapus catatan absensi hari ini jika ingin mencoba alur dari nol.
-4. Klik **Terapkan & Reload**.
 
 ---
 

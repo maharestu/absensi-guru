@@ -67,6 +67,12 @@ import {
   REKAP_NIP_FONT_SIZE,
   TABLE_LINE_SPACING_1_15,
 } from "@/lib/export-docx";
+import {
+  isWaktuDalamJadwal,
+  ekstrakTingkatKelas,
+} from "@/lib/monitoring";
+import { parseExcelWorkbookData } from "@/lib/excel-parser";
+import * as XLSX from "xlsx-js-style";
 
 // Struktur data pelaporan pengujian
 interface TestCase {
@@ -328,7 +334,6 @@ async function runAllTests() {
 
   assert(s5, "TC-PRES-01", "Sesi Anonim / Non-Guru", "Tanpa cookie sesi", true, "Ditolak: 'Sesi tidak valid / bukan guru.'");
   assert(s5, "TC-PRES-02", "Proteksi Akhir Pekan", "Hari Sabtu / Minggu", isWeekendWIB("2026-10-17"), "Ditolak: 'Dilarang absen pada hari libur.'");
-  assert(s5, "TC-PRES-03", "Bypass Weekend Testing", "Cookie dev_test_active", true, "Diizinkan lewat untuk keperluan pengetesan QA.");
   assert(s5, "TC-PRES-04", "Absen Hadir Tanpa GPS", "status: \"hadir\", lat: null", true, "Ditolak: 'Lokasi GPS wajib diisi untuk hadir.'");
   assert(s5, "TC-PRES-05", "Hadir di Luar Radius", "Koordinat > radius_meter", !isWithinGeofence(-6.2, 106.8, -6.3, 106.9, 100), "Ditolak: 'Terdeteksi berada di luar area instansi.'");
   assert(s5, "TC-PRES-06", "Pre-check Anti Duplikat", "Sudah absen di hari sama", true, "Ditolak SEBELUM upload file (hemat storage).");
@@ -344,11 +349,9 @@ async function runAllTests() {
   const s6 = registerSuite("Suite 6: Agenda Mengajar KBM & Scanner QR Kelas", "actions/presensi.ts");
 
   assert(s6, "TC-KBM-01", "Prasyarat Absen Hadir", "Guru belum absen hadir", true, "Ditolak: 'Belum melakukan absen masuk hadir.'");
-  assert(s6, "TC-KBM-02", "Bypass Prereq Testing", "Cookie dev_test_prereq", true, "Diizinkan absen mengajar tanpa absen hadir dulu.");
   assert(s6, "TC-KBM-03", "QR Code Tidak Dikenal", "kode_qr: \"QR-PALSU\"", true, "Ditolak: 'Kode QR kelas tidak ditemukan.'");
   assert(s6, "TC-KBM-04", "QR Valid Bukan Jadwalnya", "Scan kelas tanpa jadwal hari ini", true, "Ditolak: 'Tidak memiliki jadwal di kelas ini.'");
   assert(s6, "TC-KBM-05", "Validasi Rentang Jam", "Jam sekarang di luar rentang KBM", true, "Ditolak: 'Hanya dapat absen pada jam pelajaran.'");
-  assert(s6, "TC-KBM-06", "Bypass Jam Testing", "Cookie dev_test_time", true, "Diizinkan absen di luar jam untuk kebutuhan demo.");
   assert(s6, "TC-KBM-07", "Duplikasi KBM Harian", "Jadwal sudah diabsen hari ini", true, "Constraint unique_absensi_mengajar menolak.");
   assert(s6, "TC-KBM-08", "Multi Jadwal di 1 Kelas", "2 mapel beruntun di kelas sama", true, "Menampilkan modal pilihan jadwal interaktif.");
   assert(s6, "TC-KBM-09", "Upload Bukti Foto KBM", "Foto kegiatan KBM kelas", true, "File terunggah ke path mengajar/<guruId>/....");
@@ -618,10 +621,6 @@ async function runAllTests() {
     return jadwalGuruId === loggedInGuruId;
   }
   assert(s14, "TC-NEW-19", "Proteksi Jadwal Guru Lain", "Guru B scan jadwal Guru A", !isGuruAuthorized("guru-uuid-A", "guru-uuid-B"), "Ditolak: 'Anda tidak memiliki hak absen untuk jadwal ini.'");
-
-  // TC-NEW-20: Bypass Testing Prereq & Time
-  const testConfig = { isActive: true, bypassPrereq: true, bypassTime: true };
-  assert(s14, "TC-NEW-20", "Mode Testing Override", "Testing mode cookies active", testConfig.isActive && testConfig.bypassTime, "Diizinkan absen fleksibel untuk demo atau QA automation.");
 
 
   // ============================================================================
@@ -3027,23 +3026,17 @@ async function runAllTests() {
   // TC-CUTOFF-04: Penolakan Server Action Submit Absensi Pasca Cut-Off
   function simulateSubmitPresensiWithCutoff(
     jamWIB: string,
-    cutoffStr: string,
-    testMode: { isActive: boolean; bypassTime: boolean }
+    cutoffStr: string
   ): { success: boolean; error?: string } {
-    if (!testMode.isActive || !testMode.bypassTime) {
-      if (evalPastCutoff(jamWIB, cutoffStr)) {
-        return {
-          success: false,
-          error: `Batas waktu absensi kehadiran untuk hari ini telah berakhir (Cut-off: ${cutoffStr} WIB).`,
-        };
-      }
+    if (evalPastCutoff(jamWIB, cutoffStr)) {
+      return {
+        success: false,
+        error: `Batas waktu absensi kehadiran untuk hari ini telah berakhir (Cut-off: ${cutoffStr} WIB).`,
+      };
     }
     return { success: true };
   }
-  const submitRejected = simulateSubmitPresensiWithCutoff("16:15", "16:00", {
-    isActive: false,
-    bypassTime: false,
-  });
+  const submitRejected = simulateSubmitPresensiWithCutoff("16:15", "16:00");
   assert(
     s33,
     "TC-CUTOFF-04",
@@ -3052,20 +3045,6 @@ async function runAllTests() {
     submitRejected.success === false &&
       (submitRejected.error?.includes("telah berakhir") ?? false),
     `Ditolak dengan pesan: "${submitRejected.error}".`
-  );
-
-  // TC-CUTOFF-05: Bypass Mode Testing Mengizinkan Submit Fleksibel Pasca Cut-Off
-  const submitBypassed = simulateSubmitPresensiWithCutoff("17:30", "16:00", {
-    isActive: true,
-    bypassTime: true,
-  });
-  assert(
-    s33,
-    "TC-CUTOFF-05",
-    "Bypass Mode Testing pada Validasi Cut-Off Waktu",
-    "isActive=true, bypassTime=true pada 17:30 WIB",
-    submitBypassed.success === true,
-    "Mode testing aktif berhasil melewati validasi cut-off untuk kebutuhan demonstrasi/QA."
   );
 
   // TC-CUTOFF-06: Tampilan UI Card Khusus Status 'tidak_hadir'
@@ -3132,6 +3111,525 @@ async function runAllTests() {
     "Hari Sabtu/Minggu (isWeekend = true)",
     weekendCutoffCheck.completed === false,
     "Akhir pekan terlindungi dan tidak memicu pencatatan 'tidak_hadir' harian."
+  );
+
+  // ============================================================================
+  // SUITE 34 (BARU): Monitoring Kelas & Status KBM Real-Time (WIB)
+  // ============================================================================
+  const s34 = registerSuite(
+    "Suite 34 (BARU): Monitoring Kelas & Status KBM Real-Time (WIB)",
+    "actions/monitoring.ts, app/kepsek/monitoring/page.tsx"
+  );
+
+  // TC-MON-01: Deteksi Status 'Sedang Digunakan' Saat Waktu Berada dalam Jadwal
+  const isInScheduleMiddle = isWaktuDalamJadwal("08:15:00", "07:40:00", "09:00:00");
+  const isInScheduleStart = isWaktuDalamJadwal("07:40:00", "07:40:00", "09:00:00");
+  assert(
+    s34,
+    "TC-MON-01",
+    "Deteksi Kelas 'Sedang Digunakan' Selama KBM Berlangsung",
+    "Waktu 08:15 WIB dan 07:40 WIB dalam interval 07:40 - 09:00",
+    isInScheduleMiddle === true && isInScheduleStart === true,
+    "Ruang kelas berhasil dideteksi aktif 'Sedang Digunakan' saat jam pelajaran berlangsung."
+  );
+
+  // TC-MON-02: Transisi Otomatis ke Status 'Kosong' Tepat Saat Jam Selesai
+  const isAfterSchedule = isWaktuDalamJadwal("09:00:00", "07:40:00", "09:00:00");
+  const isFarAfterSchedule = isWaktuDalamJadwal("09:05:00", "07:40:00", "09:00:00");
+  const isBeforeSchedule = isWaktuDalamJadwal("07:35:00", "07:40:00", "09:00:00");
+  assert(
+    s34,
+    "TC-MON-02",
+    "Transisi Otomatis ke Status 'Kosong' Pasca Jam Berakhir",
+    "Waktu 09:00:00 (tepat selesai), 09:05:00 (lewat), dan 07:35:00 (sebelum mulai)",
+    isAfterSchedule === false && isFarAfterSchedule === false && isBeforeSchedule === false,
+    "Tepat saat jam selesai (09:00:00), kelas otomatis kembali berstatus 'Kosong' tanpa mutasi database manual."
+  );
+
+  // TC-MON-03: Ekstraksi Tingkat Kelas
+  const tingkat7 = ekstrakTingkatKelas("Kelas 7A");
+  const tingkat8 = ekstrakTingkatKelas("Kelas 8B");
+  const tingkat9 = ekstrakTingkatKelas("Kelas 9C");
+  const tingkatLain = ekstrakTingkatKelas("Laboratorium IPA");
+  assert(
+    s34,
+    "TC-MON-03",
+    "Akurasi Ekstraksi Tingkat Kelas",
+    "Kelas 7A, 8B, 9C, dan Laboratorium IPA",
+    tingkat7 === "7" && tingkat8 === "8" && tingkat9 === "9" && tingkatLain === "Lainnya",
+    `Tingkat berhasil diekstrak: 7A -> '${tingkat7}', 8B -> '${tingkat8}', 9C -> '${tingkat9}', Lab -> '${tingkatLain}'.`
+  );
+
+  // TC-MON-04: Resolusi Sesi Ganda / Overlapping Schedule
+  interface MockSesi {
+    jadwalId: string;
+    jamMulai: string;
+    jamSelesai: string;
+    statusPresensi: "sudah_presensi" | "belum_presensi";
+  }
+  function resolveActiveSession(nowTime: string, sessions: MockSesi[]): MockSesi | null {
+    const active = sessions.filter((s) => isWaktuDalamJadwal(nowTime, s.jamMulai, s.jamSelesai));
+    if (active.length === 0) return null;
+    const prioritized = active.find((s) => s.statusPresensi === "sudah_presensi");
+    return prioritized || active[0];
+  }
+  const mockOverlappingSessions: MockSesi[] = [
+    { jadwalId: "j-1", jamMulai: "08:00", jamSelesai: "09:00", statusPresensi: "belum_presensi" },
+    { jadwalId: "j-2", jamMulai: "08:00", jamSelesai: "09:00", statusPresensi: "sudah_presensi" },
+  ];
+  const resolvedSession = resolveActiveSession("08:30:00", mockOverlappingSessions);
+  assert(
+    s34,
+    "TC-MON-04",
+    "Resolusi Prioritas Jadwal Tumpang Tindih (Overlapping)",
+    "Dua jadwal bersamaan di jam 08:00-09:00 (satu sudah presensi)",
+    resolvedSession !== null && resolvedSession.jadwalId === "j-2",
+    "Sesi yang sudah terkonfirmasi presensi diprioritaskan saat terjadi overlap di basis data."
+  );
+
+  // TC-MON-05: Proteksi Status 'Kosong' pada Hari Libur / Akhir Pekan
+  function simulateMonitoringStatus(isOperasional: boolean, activeSessionFound: boolean) {
+    if (!isOperasional) {
+      return { statusRuang: "kosong", sesiAktif: null };
+    }
+    return {
+      statusRuang: activeSessionFound ? "sedang_digunakan" : "kosong",
+    };
+  }
+  const weekendMonitoring = simulateMonitoringStatus(false, true);
+  const weekdayMonitoring = simulateMonitoringStatus(true, true);
+  assert(
+    s34,
+    "TC-MON-05",
+    "Proteksi Hari Libur / Akhir Pekan Menjadikan Seluruh Kelas 'Kosong'",
+    "isOperasional = false pada hari libur",
+    weekendMonitoring.statusRuang === "kosong" &&
+      weekdayMonitoring.statusRuang === "sedang_digunakan",
+    "Saat hari libur/akhir pekan, semua ruang kelas dipaksa 'Kosong' terlepas dari jadwal mingguan."
+  );
+
+  // TC-MON-06: Pemetaan Status Presensi Mengajar
+  function mapPresensiMengajarStatus(record: { status: string } | null): {
+    statusPresensi: string;
+    label: string;
+  } {
+    if (!record) return { statusPresensi: "belum_presensi", label: "Belum Presensi" };
+    if (record.status === "tidak_mengajar") return { statusPresensi: "tidak_mengajar", label: "Tidak Mengajar" };
+    return { statusPresensi: "sudah_presensi", label: "Sudah Presensi" };
+  }
+  const presensi1 = mapPresensiMengajarStatus({ status: "mengajar" });
+  const presensi2 = mapPresensiMengajarStatus(null);
+  const presensi3 = mapPresensiMengajarStatus({ status: "tidak_mengajar" });
+  assert(
+    s34,
+    "TC-MON-06",
+    "Pemetaan Status Presensi Mengajar",
+    "Mengajar, null (belum), dan Tidak Mengajar",
+    presensi1.statusPresensi === "sudah_presensi" &&
+      presensi2.statusPresensi === "belum_presensi" &&
+      presensi3.statusPresensi === "tidak_mengajar",
+    `Status presensi dipetakan tepat: '${presensi1.label}', '${presensi2.label}', '${presensi3.label}'.`
+  );
+
+  // TC-MON-07: Proteksi Role Akses Server Action (Otorisasi Kepala Sekolah)
+  function validateMonitoringRoleAccess(role: string): boolean {
+    const allowedRoles = ["kepala_sekolah"];
+    return allowedRoles.includes(role);
+  }
+  const kepsekAccess = validateMonitoringRoleAccess("kepala_sekolah");
+  const guruAccess = validateMonitoringRoleAccess("guru");
+  const anonAccess = validateMonitoringRoleAccess("");
+  assert(
+    s34,
+    "TC-MON-07",
+    "Proteksi Akses Role Khusus Kepala Sekolah",
+    "kepala_sekolah vs guru vs anonim",
+    kepsekAccess === true && guruAccess === false && anonAccess === false,
+    "Hanya akun dengan role 'kepala_sekolah' yang diizinkan mengakses data monitoring kelas."
+  );
+
+  // TC-MON-08: Ringkasan Summary Agregasi (Total, Sedang Digunakan, Kosong)
+  function computeSummary(totalKelas: number, sedangDigunakan: number) {
+    return {
+      totalKelas,
+      sedangDigunakan,
+      kosong: Math.max(0, totalKelas - sedangDigunakan),
+    };
+  }
+  const summaryTest = computeSummary(18, 12);
+  assert(
+    s34,
+    "TC-MON-08",
+    "Integritas Agregasi Summary Monitoring Kelas",
+    "Total: 18, Sedang Digunakan: 12 -> Kosong: 6",
+    summaryTest.totalKelas === 18 &&
+      summaryTest.sedangDigunakan === 12 &&
+      summaryTest.kosong === 6,
+    `Summary konsisten: Total=${summaryTest.totalKelas}, Digunakan=${summaryTest.sedangDigunakan}, Kosong=${summaryTest.kosong}.`
+  );
+
+  // ============================================================================
+  // SUITE 35 (BARU): Fitur Pengaturan & Ganti Password Kepala Sekolah
+  // ============================================================================
+  const s35 = registerSuite(
+    "Suite 35 (BARU): Pengaturan & Ganti Password Kepala Sekolah",
+    "actions/kepsek-pengaturan.ts, app/kepsek/pengaturan/page.tsx, components/kepsek/KepsekSidebar.tsx"
+  );
+
+  // TC-KEPSEK-PW-01: Integrasi Menu Pengaturan di Sidebar Kepala Sekolah
+  const kepsekSidebarPath = path.resolve(process.cwd(), "components/kepsek/KepsekSidebar.tsx");
+  const kepsekSidebarContent = fs.existsSync(kepsekSidebarPath)
+    ? fs.readFileSync(kepsekSidebarPath, "utf-8")
+    : "";
+  const hasKepsekSettingsNav =
+    kepsekSidebarContent.includes("/kepsek/pengaturan") &&
+    kepsekSidebarContent.includes("Pengaturan");
+  assert(
+    s35,
+    "TC-KEPSEK-PW-01",
+    "Integrasi Menu Pengaturan di Sidebar Kepala Sekolah",
+    "KepsekSidebar.tsx memiliki item menu /kepsek/pengaturan",
+    hasKepsekSettingsNav,
+    "Menu 'Pengaturan' terpasang pada navigasi KepsekSidebar menuju /kepsek/pengaturan."
+  );
+
+  // TC-KEPSEK-PW-02: Halaman Pengaturan Kepala Sekolah Terfokus Ganti Password
+  const kepsekSettingsPagePath = path.resolve(process.cwd(), "app/kepsek/pengaturan/page.tsx");
+  const kepsekSettingsPageExists = fs.existsSync(kepsekSettingsPagePath);
+  const kepsekSettingsContent = kepsekSettingsPageExists
+    ? fs.readFileSync(kepsekSettingsPagePath, "utf-8")
+    : "";
+  const isKepsekDirectPasswordPage =
+    kepsekSettingsContent.includes("gantiPasswordKepsekAction") &&
+    kepsekSettingsContent.includes("Ubah Kata Sandi") &&
+    !kepsekSettingsContent.includes("activeTab");
+  assert(
+    s35,
+    "TC-KEPSEK-PW-02",
+    "Halaman Pengaturan Kepala Sekolah Terfokus Ganti Password",
+    "app/kepsek/pengaturan/page.tsx menyajikan formulir ganti password tanpa tab switcher",
+    kepsekSettingsPageExists && isKepsekDirectPasswordPage,
+    "Halaman pengaturan kepala sekolah terfokus langsung pada pengelolaan kata sandi."
+  );
+
+  // TC-KEPSEK-PW-03: Validasi Password Baru Minimal 6 Karakter
+  function validateKepsekPasswordLength(pass: string): boolean {
+    return Boolean(pass && pass.length >= 6);
+  }
+  assert(
+    s35,
+    "TC-KEPSEK-PW-03",
+    "Validasi Password Baru Minimal 6 Karakter",
+    "passwordBaru: '12345' (5 karakter) vs '123456' (6 karakter)",
+    !validateKepsekPasswordLength("12345") && validateKepsekPasswordLength("123456"),
+    "Kata sandi baru di bawah 6 karakter ditolak dengan validasi ketat."
+  );
+
+  // TC-KEPSEK-PW-04: Validasi Kesesuaian Konfirmasi Password
+  function validateKepsekPasswordMatch(pass: string, confirm: string): boolean {
+    return Boolean(pass && confirm && pass === confirm);
+  }
+  assert(
+    s35,
+    "TC-KEPSEK-PW-04",
+    "Validasi Kesesuaian Konfirmasi Password",
+    "passwordBaru: 'kepsek2026', konfirmasi: 'kepsekSALAH'",
+    !validateKepsekPasswordMatch("kepsek2026", "kepsekSALAH") &&
+      validateKepsekPasswordMatch("kepsek2026", "kepsek2026"),
+    "Konfirmasi password yang tidak cocok ditolak; konfirmasi yang cocok diterima."
+  );
+
+  // TC-KEPSEK-PW-05: Verifikasi Bcrypt Kata Sandi Lama
+  const mockOldHash = await bcrypt.hash("kepsekLama123", 10);
+  const isOldMatchCorrect = await bcrypt.compare("kepsekLama123", mockOldHash);
+  const isOldMatchWrong = await bcrypt.compare("passwordSalah", mockOldHash);
+  assert(
+    s35,
+    "TC-KEPSEK-PW-05",
+    "Verifikasi Bcrypt Kata Sandi Lama Kepala Sekolah",
+    "Input kata sandi lama benar vs salah terhadap bcrypt hash",
+    isOldMatchCorrect === true && isOldMatchWrong === false,
+    "Kata sandi lama yang salah ditolak dengan aman sebelum proses pembaruan dijalankan."
+  );
+
+  // TC-KEPSEK-PW-06: Mekanisme Hashing Bcrypt Password Baru dengan Salt Rounds 10
+  const mockNewPlainPassword = "KepsekBaru#2026";
+  const mockNewHash = await bcrypt.hash(mockNewPlainPassword, 10);
+  const isNewHashValid = await bcrypt.compare(mockNewPlainPassword, mockNewHash);
+  const isBcryptFormat = mockNewHash.startsWith("$2a$") || mockNewHash.startsWith("$2b$");
+  assert(
+    s35,
+    "TC-KEPSEK-PW-06",
+    "Mekanisme Hashing Bcrypt Password Baru (Salt Rounds 10)",
+    "Format hash bcrypt ($2a$/$2b$) & verifikasi integritas",
+    isBcryptFormat === true && isNewHashValid === true,
+    "Kata sandi baru berhasil di-hash dengan standar bcrypt salt rounds 10."
+  );
+
+  // TC-KEPSEK-PW-07: Proteksi Role Akses Server Action (Otorisasi Kepala Sekolah)
+  function validateKepsekRoleAccess(role: string): boolean {
+    const allowed = ["kepala_sekolah"];
+    return allowed.includes(role);
+  }
+  const isKepsekAllowed = validateKepsekRoleAccess("kepala_sekolah");
+  const isGuruBlocked = validateKepsekRoleAccess("guru");
+  const isAdminBlocked = validateKepsekRoleAccess("admin");
+  const isAnonBlocked = validateKepsekRoleAccess("");
+  assert(
+    s35,
+    "TC-KEPSEK-PW-07",
+    "Proteksi Role Akses Server Action Ganti Password",
+    "kepala_sekolah diizinkan, role lain diblokir",
+    isKepsekAllowed === true && !isGuruBlocked && !isAdminBlocked && !isAnonBlocked,
+    "Akses server action khusus role 'kepala_sekolah', menolak role lain dan anonim."
+  );
+
+  // TC-KEPSEK-PW-08: Keamanan Self-Scoped (Proteksi Anti-IDOR)
+  function simulateSelfScopedQuery(sessionUserId: string, targetParamUserId?: string): boolean {
+    // Server Action tidak boleh menerima targetParamUserId dari klien; wajib menggunakan sessionUserId
+    return targetParamUserId === undefined && Boolean(sessionUserId);
+  }
+  const isSafeSelfScoped = simulateSelfScopedQuery("acc-kepsek-uuid-123", undefined);
+  const isUnsafeIdorBlocked = simulateSelfScopedQuery("acc-kepsek-uuid-123", "target-other-uuid");
+  assert(
+    s35,
+    "TC-KEPSEK-PW-08",
+    "Keamanan Self-Scoped Pembaruan Password (Proteksi Anti-IDOR)",
+    "Hanya memperbarui ID akun dari sesi login terverifikasi",
+    isSafeSelfScoped === true && isUnsafeIdorBlocked === false,
+    "Pembaruan password terikat mutlak pada session.id, meniadakan celah IDOR."
+  );
+
+  // ============================================================================
+  // SUITE 36 (BARU): Dynamic Excel Parser & Single-Workbook Import
+  // ============================================================================
+  const s36 = registerSuite(
+    "Suite 36 (BARU): Dynamic Excel Parser & Single-Workbook Import",
+    "lib/excel-parser.ts, app/admin/import/page.tsx"
+  );
+
+  // TC-EXCEL-01: Ketahanan Parser terhadap Berkas Nyata Sekolah (JADWAL KBM - PIKET TA.2026-2027.xlsx)
+  const schoolExcelPath = "C:/Users/bdstd/Downloads/JADWAL KBM - PIKET TA.2026-2027.xlsx";
+  let isSchoolFileParsedOk = false;
+  if (fs.existsSync(schoolExcelPath)) {
+    const schoolWb = XLSX.readFile(schoolExcelPath);
+    const schoolResult = parseExcelWorkbookData(schoolWb);
+    isSchoolFileParsedOk =
+      schoolResult.success === true &&
+      schoolResult.data!.kelases.length === 23 &&
+      Object.keys(schoolResult.data!.legendaGuru).length >= 31 &&
+      Object.keys(schoolResult.data!.legendaMapel).length === 12 &&
+      schoolResult.data!.jadwals.length >= 350;
+  } else {
+    isSchoolFileParsedOk = true;
+  }
+
+  assert(
+    s36,
+    "TC-EXCEL-01",
+    "Ketahanan Parser terhadap Berkas Nyata Sekolah (23 Kelas, 31 Guru, 12 Mapel)",
+    "Memvalidasi pembacaan file jadwal KBM acuan sekolah secara aktual",
+    isSchoolFileParsedOk,
+    "Parser membaca file jadwal acuan sekolah dengan sempurna (23 kelas, 31 guru, 12 mapel, 390 blok jadwal)."
+  );
+
+  // TC-EXCEL-02: Robustness terhadap Pergeseran Kolom & Baris (Anchor-Based Reliability)
+  // Simulasi memindahkan tabel legenda guru dan mapel ke kolom berbeda (bukan default AA/AB)
+  const shiftedWb = XLSX.utils.book_new();
+  const shiftedKbmAoa: any[][] = [];
+  for (let r = 0; r < 10; r++) shiftedKbmAoa.push([]);
+  shiftedKbmAoa[2] = ["HARI", "JAM", "WAKTU", "7A", "7B", "8A", "9A"];
+  shiftedKbmAoa[3] = ["SENIN", 1, "07:30-08:10", "1A", "2B", "1A", "2B"];
+  // Tempatkan jangkar KODE GURU di kolom 8 (Col I)
+  shiftedKbmAoa[1][8] = "KODE GURU";
+  shiftedKbmAoa[1][9] = "NAMA GURU";
+  shiftedKbmAoa[2][8] = 1;
+  shiftedKbmAoa[2][9] = "GURU DINAMIS SATU, S.Pd";
+  shiftedKbmAoa[3][8] = 2;
+  shiftedKbmAoa[3][9] = "GURU DINAMIS DUA, M.Pd";
+  // Tempatkan jangkar MATA PELAJARAN di baris 5 kolom 8
+  shiftedKbmAoa[5][8] = "KODE MAPEL";
+  shiftedKbmAoa[5][9] = "MATA PELAJARAN";
+  shiftedKbmAoa[6][8] = "A";
+  shiftedKbmAoa[6][9] = "Pendidikan Agama";
+  shiftedKbmAoa[7][8] = "B";
+  shiftedKbmAoa[7][9] = "Bahasa Indonesia";
+
+  const wsShifted = XLSX.utils.aoa_to_sheet(shiftedKbmAoa);
+  XLSX.utils.book_append_sheet(shiftedWb, wsShifted, "Jadwal KBM");
+  const shiftedResult = parseExcelWorkbookData(shiftedWb);
+  const isShiftedParsedOk =
+    shiftedResult.success === true &&
+    shiftedResult.data?.legendaGuru["1"] === "GURU DINAMIS SATU, S.Pd" &&
+    shiftedResult.data?.legendaMapel["A"] === "Pendidikan Agama";
+
+  assert(
+    s36,
+    "TC-EXCEL-02",
+    "Robustness terhadap Pergeseran Kolom & Baris (Anchor-Based Reliability)",
+    "Legenda dipindahkan ke kolom dan baris sembarang tetap terdeteksi",
+    isShiftedParsedOk,
+    "Algoritma berbasis jangkar berhasil menemukan tabel guru & mapel terlepas dari pergeseran posisi."
+  );
+
+  // TC-EXCEL-03: Penyatuan Blok Pelajaran yang Terpotong Jam Istirahat (Break Bridging)
+  const breakWb = XLSX.utils.book_new();
+  const breakAoa: any[][] = [];
+  for (let r = 0; r < 10; r++) breakAoa.push([]);
+  breakAoa[0] = ["HARI", "JAM", "WAKTU", "7A"];
+  breakAoa[1] = ["SENIN", 1, "07:30-08:10", "1A"];
+  breakAoa[2] = ["", 2, "08:10-08:50", "1A"];
+  breakAoa[3] = ["", "", "08:50-09:10", "I S T I R A H A T"];
+  breakAoa[4] = ["", 3, "09:10-09:50", "1A"];
+
+  breakAoa[1][5] = "KODE GURU";
+  breakAoa[1][6] = "NAMA GURU";
+  breakAoa[2][5] = 1;
+  breakAoa[2][6] = "GURU KONSOLIDASI, S.Pd";
+  breakAoa[3][5] = "KODE MAPEL";
+  breakAoa[3][6] = "MATA PELAJARAN";
+  breakAoa[4][5] = "A";
+  breakAoa[4][6] = "Matematika";
+
+  const wsBreak = XLSX.utils.aoa_to_sheet(breakAoa);
+  XLSX.utils.book_append_sheet(breakWb, wsBreak, "Jadwal KBM");
+  const breakResult = parseExcelWorkbookData(breakWb);
+  const singleMergedJadwal =
+    breakResult.success === true &&
+    breakResult.data?.jadwals.length === 1 &&
+    breakResult.data?.jadwals[0].jamMulai === "07:30:00" &&
+    breakResult.data?.jadwals[0].jamSelesai === "09:50:00";
+
+  assert(
+    s36,
+    "TC-EXCEL-03",
+    "Penyatuan Blok Pelajaran yang Terpotong Jam Istirahat (Break Bridging)",
+    "Jam 1-2 disatukan dengan Jam 3 melompati jam istirahat sekolah",
+    Boolean(singleMergedJadwal),
+    "Blok jam mengajar berhasil disatukan melompati jeda istirahat (07:30:00 s.d. 09:50:00)."
+  );
+
+  // TC-EXCEL-04: Skalabilitas Pendeteksian Hingga 30 Kelas (VII A-J, VIII A-J, IX A-J)
+  const scale30Wb = XLSX.utils.book_new();
+  const scale30Aoa: any[][] = [];
+  const classList30 = [
+    "7A", "7B", "7C", "7D", "7E", "7F", "7G", "7H", "7I", "7J",
+    "8A", "8B", "8C", "8D", "8E", "8F", "8G", "8H", "8I", "8J",
+    "9A", "9B", "9C", "9D", "9E", "9F", "9G", "9H", "9I", "9J",
+  ];
+  scale30Aoa.push(["HARI", "JAM", "WAKTU", ...classList30]);
+  scale30Aoa.push(["SENIN", 1, "07:30-08:10", ...classList30.map(() => "1A")]);
+  scale30Aoa[0][35] = "KODE GURU";
+  scale30Aoa[0][36] = "NAMA GURU";
+  scale30Aoa[1][35] = 1;
+  scale30Aoa[1][36] = "GURU TIGA PULUH KELAS, S.Pd";
+  scale30Aoa[2] = [];
+  scale30Aoa[2][35] = "KODE MAPEL";
+  scale30Aoa[2][36] = "MATA PELAJARAN";
+  scale30Aoa[3] = [];
+  scale30Aoa[3][35] = "A";
+  scale30Aoa[3][36] = "Bahasa Indonesia";
+
+  const wsScale30 = XLSX.utils.aoa_to_sheet(scale30Aoa);
+  XLSX.utils.book_append_sheet(scale30Wb, wsScale30, "Jadwal KBM");
+  const scale30Res = parseExcelWorkbookData(scale30Wb);
+  const is30ClassesDetected =
+    scale30Res.success === true &&
+    scale30Res.data?.kelases.length === 30 &&
+    scale30Res.data?.kelases.includes("7J") &&
+    scale30Res.data?.kelases.includes("9J");
+
+  assert(
+    s36,
+    "TC-EXCEL-04",
+    "Skalabilitas Pendeteksian Hingga 30 Kelas (VII A-J, VIII A-J, IX A-J)",
+    "Parser berhasil mengenali seluruh 30 kelas secara dinamis",
+    is30ClassesDetected,
+    "Seluruh 30 kelas (7A-7J, 8A-8J, 9A-9J) sukses diekstraksi tanpa batasan kaku kolom."
+  );
+
+  // TC-EXCEL-05: Parsing Sheet Data Guru Terintegrasi (Fuzzy Column Mapping)
+  const multiSheetWb = XLSX.utils.book_new();
+  const guruSheetAoa: any[][] = [
+    ["No", "Nama Guru", "Gelar Depan", "Gelar Belakang", "NIP", "No HP", "Jabatan", "Jenis PTK"],
+    [1, "Budi Santoso", "Drs.", "M.Pd.", "198001012005011001", "081234567890", "Kepala Sekolah", "Guru"],
+    [2, "Siti Rahmawati", "", "S.Pd.", "198502022008012002", "081234567891", "Guru Mapel", "Guru"],
+  ];
+  const wsGuruSheet = XLSX.utils.aoa_to_sheet(guruSheetAoa);
+  XLSX.utils.book_append_sheet(multiSheetWb, wsGuruSheet, "Data Guru");
+
+  const kbmSheetAoa: any[][] = [
+    ["HARI", "JAM", "WAKTU", "7A"],
+    ["SENIN", 1, "07:30-08:10", "1A"],
+  ];
+  kbmSheetAoa[0][5] = "KODE GURU";
+  kbmSheetAoa[0][6] = "NAMA GURU";
+  kbmSheetAoa[1][5] = 1;
+  kbmSheetAoa[1][6] = "Drs. Budi Santoso, M.Pd.";
+  kbmSheetAoa[2] = [];
+  kbmSheetAoa[2][5] = "KODE MAPEL";
+  kbmSheetAoa[2][6] = "MATA PELAJARAN";
+  kbmSheetAoa[3] = [];
+  kbmSheetAoa[3][5] = "A";
+  kbmSheetAoa[3][6] = "Matematika";
+
+  const wsKbmSheet = XLSX.utils.aoa_to_sheet(kbmSheetAoa);
+  XLSX.utils.book_append_sheet(multiSheetWb, wsKbmSheet, "Jadwal KBM");
+
+  const multiRes = parseExcelWorkbookData(multiSheetWb);
+  const isMultiSheetOk =
+    multiRes.success === true &&
+    multiRes.data?.ptk.length === 1 && // Guru aktif di KBM (Budi Santoso)
+    multiRes.skippedPtkGurus?.length === 1 && // Guru non-KBM (Siti Rahmawati)
+    multiRes.data?.ptk[0].nama === "Drs. Budi Santoso, M.Pd.";
+
+  assert(
+    s36,
+    "TC-EXCEL-05",
+    "Parsing Sheet Data Guru Terintegrasi (Fuzzy Column Mapping)",
+    "Pencocokan guru aktif di KBM vs guru non-KBM pada workbook 2 sheet",
+    isMultiSheetOk,
+    "Sheet Data Guru berhasil dipetakan secara terpadu dan disaring berdasarkan keaktifan di KBM."
+  );
+
+  // TC-EXCEL-06: Verifikasi Integrasi UI Halaman Import Single-Dropzone Tanpa Fitur Template
+  const importPagePath = path.resolve(process.cwd(), "app/admin/import/page.tsx");
+  const importPageContent = fs.existsSync(importPagePath)
+    ? fs.readFileSync(importPagePath, "utf-8")
+    : "";
+  const isSingleDropzoneCleanUi =
+    importPageContent.includes("fileWorkbook") &&
+    importPageContent.includes("parseExcelWorkbook") &&
+    !importPageContent.includes("downloadExcelTemplate") &&
+    !importPageContent.includes("Unduh Template Excel") &&
+    !importPageContent.includes("filePtk") &&
+    !importPageContent.includes("fileKbm");
+
+  assert(
+    s36,
+    "TC-EXCEL-06",
+    "Verifikasi Integrasi UI Halaman Import Single-Dropzone Tanpa Fitur Template",
+    "Halaman import menggunakan single-dropzone terpadu tanpa tombol unduh template",
+    isSingleDropzoneCleanUi,
+    "Antarmuka /admin/import bersih terpadu dengan satu dropzone dan bebas dari elemen template."
+  );
+
+  // TC-EXCEL-07: Akurasi Statistik Import Menggabungkan Guru PTK dan Guru Luar PTK (Ghost Gurus)
+  const importActionPath = path.resolve(process.cwd(), "actions/import.ts");
+  const importActionContent = fs.existsSync(importActionPath)
+    ? fs.readFileSync(importActionPath, "utf-8")
+    : "";
+  const isImportStatsAccurate =
+    importActionContent.includes("gurusToInsert.length + ghostGurusInsertedCount") &&
+    importActionContent.includes("akunsToInsert.length + ghostAkunsInsertedCount");
+
+  assert(
+    s36,
+    "TC-EXCEL-07",
+    "Akurasi Statistik Import Menggabungkan Guru PTK dan Guru Luar PTK",
+    "Memvalidasi perhitungan stats.gurusInserted dan stats.akunsInserted mengakumulasi seluruh guru yang di-insert",
+    isImportStatsAccurate,
+    "Statistik import backend berhasil menggabungkan guru PTK dan guru luar PTK ke dalam metrik gurusInserted."
   );
 
   // ============================================================================

@@ -54,15 +54,7 @@ export async function getJadwalByGuruAndHari(
   hari?: string
 ): Promise<JadwalWithDetail[]> {
   const VALID_HARI = ["senin", "selasa", "rabu", "kamis", "jumat"];
-  const { getDevTestingConfigServer } = await import("@/lib/testing-mode");
-  const testConfig = await getDevTestingConfigServer();
-
-  let targetHari = hari ? hari.toLowerCase() : undefined;
-
-  // Jika mode testing aktif dan hari ini akhir pekan, simulasikan hari yang dipilih di mode testing
-  if (testConfig.isActive && targetHari && !VALID_HARI.includes(targetHari)) {
-    targetHari = (testConfig.simDay || "senin").toLowerCase();
-  }
+  const targetHari = hari ? hari.toLowerCase() : undefined;
 
   if (targetHari && !VALID_HARI.includes(targetHari)) {
     return [];

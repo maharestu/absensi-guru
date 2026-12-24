@@ -1,0 +1,72 @@
+name: Supabase Keep-Alive
+
+on:
+  # Berjalan otomatis 1x setiap hari pukul 01:00 UTC (08:00 WIB)
+  schedule:
+    - cron: "0 1 * * *"
+  # Dapat dijalankan manual dari tab Actions untuk pengujian
+  workflow_dispatch:
+
+# Hak akses minimal: workflow tidak perlu membaca atau menulis isi repository
+permissions: {}
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping-supabase:
+    name: Keep Supabase Database Active
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Send lightweight read-only query to Supabase
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEEPALIVE_KEY: ${{ secrets.SUPABASE_KEEPALIVE_KEY }}
+        run: |
+          set -euo pipefail
+
+          # Validasi secret tersedia tanpa mencetak nilainya
+          if [[ -z "${SUPABASE_URL}" || -z "${SUPABASE_KEEPALIVE_KEY}" ]]; then
+            echo "::error::Secret SUPABASE_URL dan/atau SUPABASE_KEEPALIVE_KEY belum dikonfigurasi di GitHub Secrets."
+            exit 1
+          fi
+
+          # Pastikan URL tidak memiliki trailing slash ganda dan hanya HTTPS
+          BASE_URL="${SUPABASE_URL%/}"
+          if [[ "${BASE_URL}" != https://* ]]; then
+            echo "::error::SUPABASE_URL harus menggunakan protokol HTTPS."
+            exit 1
+          fi
+
+          # Dukung modern key (sb_publishable_/sb_secret_) dan legacy JWT key (eyJ...)
+          HEADERS=(-H "apikey: ${SUPABASE_KEEPALIVE_KEY}")
+          if [[ "${SUPABASE_KEEPALIVE_KEY}" == eyJ* ]]; then
+            HEADERS+=(-H "Authorization: Bearer ${SUPABASE_KEEPALIVE_KEY}")
+          fi
+
+          # Query read-only ringan (1 baris, hanya kolom id) agar aktivitas PostgreSQL tercatat
+          ENDPOINT="${BASE_URL}/rest/v1/pengaturan_sistem?select=id&limit=1"
+
+          # Jangan cetak body respons maupun header ke log untuk mencegah kebocoran data
+          HTTP_STATUS="$(curl -sS -o /dev/null -w "%{http_code}" \
+            --max-time 30 \
+            --retry 2 \
+            --retry-delay 5 \
+            --retry-connrefused \
+            -X GET \
+            "${HEADERS[@]}" \
+            "${ENDPOINT}")"
+
+          echo "Supabase keep-alive HTTP status: ${HTTP_STATUS}"
+
+          if [[ "${HTTP_STATUS}" -lt 200 || "${HTTP_STATUS}" -ge 300 ]]; then
+            echo "::error::Keep-alive Supabase gagal dengan HTTP status ${HTTP_STATUS}."
+            exit 1
+          fi
+
+          echo "Keep-alive berhasil. Database Supabase tetap aktif."
+

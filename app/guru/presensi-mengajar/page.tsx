@@ -11,7 +11,6 @@ import { getJadwalByGuruAndHari } from "@/actions/jadwal";
 import { JadwalWithDetail } from "@/types/schema";
 import { formatTanggalLengkap } from "@/lib/format";
 import { formatJamWIB, getTodayWIB } from "@/lib/date";
-import { getDevTestingConfigClient } from "@/lib/testing-mode";
 import {
   getStatusOperasionalHariIni,
   StatusOperasionalHariIni,
@@ -46,12 +45,6 @@ export default function PresensiMengajarPage() {
 
     async function checkStatus() {
       if (!user?.guru_id) return;
-      
-      const testConfig = getDevTestingConfigClient();
-      if (testConfig.isActive && testConfig.bypassPrereq) {
-        if (isMounted) setCanAccess(true);
-        return;
-      }
 
       // Validasi: cache hanya berlaku untuk guru yang sama
       const cachedGuruId = sessionStorage.getItem("absensi_guru_id");
@@ -143,8 +136,7 @@ export default function PresensiMengajarPage() {
     router.push(`/guru/presensi-mengajar/${hariId}`);
   };
 
-  const testConfig = getDevTestingConfigClient();
-  const isHolidayPause = !testConfig.isActive && Boolean(statusOperasional && !statusOperasional.isOperasional);
+  const isHolidayPause = Boolean(statusOperasional && !statusOperasional.isOperasional);
 
   if (isHolidayPause && statusOperasional) {
     return (
