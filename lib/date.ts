@@ -59,21 +59,24 @@ export type FaseWaktuSekolah =
 /**
  * Menentukan fase waktu sekolah hari ini berbasis WIB:
  * - akhir_pekan: Sabtu & Minggu (libur)
- * - sebelum_masuk: Senin-Jumat sebelum pukul 07:00 WIB
- * - jam_sekolah: Senin-Jumat pukul 07:00 s.d. 15:59 WIB
- * - setelah_pulang: Senin-Jumat pukul 16:00 WIB ke atas
+ * - sebelum_masuk: Senin-Jumat sebelum jam masuk dinamis (default 07:00 WIB)
+ * - jam_sekolah: Senin-Jumat antara jam masuk s.d. sebelum jam cut-off dinamis (default 16:00 WIB)
+ * - setelah_pulang: Senin-Jumat pada/setelah jam cut-off dinamis
  */
-export function getFaseWaktuSekolah(): FaseWaktuSekolah {
+export function getFaseWaktuSekolah(
+  jamMasukStr: string = JAM_MASUK_SEKOLAH,
+  jamCutoffStr: string = JAM_CUTOFF_ABSENSI
+): FaseWaktuSekolah {
   if (isWeekendWIB()) return "akhir_pekan";
 
   const { jam, menit } = getJamMenitWIB(new Date());
   const totalMenit = jam * 60 + menit;
 
-  const { jam: mJam, menit: mMenit } = getJamMenitWIB(JAM_MASUK_SEKOLAH);
-  const masukMenit = mJam * 60 + mMenit; // 07:00 -> 420
+  const { jam: mJam, menit: mMenit } = getJamMenitWIB(jamMasukStr);
+  const masukMenit = mJam * 60 + mMenit;
 
-  const { jam: pJam, menit: pMenit } = getJamMenitWIB(JAM_CUTOFF_ABSENSI);
-  const pulangMenit = pJam * 60 + pMenit; // 16:00 -> 960
+  const { jam: pJam, menit: pMenit } = getJamMenitWIB(jamCutoffStr);
+  const pulangMenit = pJam * 60 + pMenit;
 
   if (totalMenit < masukMenit) return "sebelum_masuk";
   if (totalMenit < pulangMenit) return "jam_sekolah";

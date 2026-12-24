@@ -4,12 +4,14 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { isWithinGeofence } from "@/lib/geo";
 import { revalidatePath } from "next/cache";
 import { handleActionError } from "@/lib/error-handler";
+import { requireAdmin } from "@/lib/session";
 import {
   JAM_MASUK_SEKOLAH,
   JAM_CUTOFF_ABSENSI,
   TOLERANSI_TERLAMBAT_MENIT,
   getTodayWIB,
   isWeekendWIB,
+  isPastCutoffTodayWIB,
 } from "@/lib/date";
 
 // ── Tipe ──────────────────────────────────────────────────────
@@ -161,12 +163,32 @@ export async function upsertPengaturanSistem(
   toleransi_menit: number
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    await requireAdmin();
+
+    const timeFormatRegex = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+    const jamMasukNorm = String(jam_masuk || "").trim().slice(0, 5);
+    const jamCutoffNorm = String(jam_cutoff || "").trim().slice(0, 5);
+    if (!timeFormatRegex.test(jamMasukNorm) || !timeFormatRegex.test(jamCutoffNorm)) {
+      return { success: false, error: "Format jam masuk atau batas cut-off harus HH:MM yang valid." };
+    }
+    if (jamMasukNorm >= jamCutoffNorm) {
+      return { success: false, error: "Batas cut-off absensi harus lebih besar dari jam masuk sekolah." };
+    }
+    if (typeof toleransi_menit !== "number" || isNaN(toleransi_menit) || toleransi_menit < 0 || toleransi_menit > 180) {
+      return { success: false, error: "Toleransi keterlambatan harus berupa angka 0–180 menit." };
+    }
+
     const { data: existing } = await supabaseAdmin
       .from("pengaturan_sistem")
       .select("id")
       .maybeSingle();
 
-    const payload = { jam_masuk, jam_cutoff, toleransi_menit, updated_at: new Date().toISOString() };
+    const payload = {
+      jam_masuk: jamMasukNorm,
+      jam_cutoff: jamCutoffNorm,
+      toleransi_menit,
+      updated_at: new Date().toISOString(),
+    };
 
     if (existing?.id) {
       const { error } = await supabaseAdmin
@@ -181,9 +203,25 @@ export async function upsertPengaturanSistem(
       if (error) throw new Error(error.message);
     }
 
+    // Jika jam cut-off baru belum terlewati hari ini, bersihkan status 'tidak_hadir' otomatis
+    // khusus hari ini agar guru kembali dapat melakukan presensi sesuai jam baru.
+    if (!isPastCutoffTodayWIB(jamCutoffNorm)) {
+      const today = getTodayWIB();
+      const { error: cleanupErr } = await supabaseAdmin
+        .from("absensi_masuk")
+        .delete()
+        .eq("tanggal", today)
+        .eq("status", "tidak_hadir");
+      if (cleanupErr) {
+        console.error("Gagal membersihkan status tidak_hadir prematur hari ini:", cleanupErr);
+      }
+    }
+
     revalidatePath("/admin/pengaturan");
     revalidatePath("/guru");
+    revalidatePath("/guru/pilih-status");
     revalidatePath("/kepsek");
+    revalidatePath("/kepsek/laporan");
     return { success: true };
   } catch (err: any) {
     return { success: false, error: handleActionError(err, "upsertPengaturanSistem") };

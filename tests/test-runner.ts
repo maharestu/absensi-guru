@@ -3726,6 +3726,65 @@ async function runAllTests() {
   );
 
   // ============================================================================
+  // SUITE 37 (BARU): Sinkronisasi Waktu Cut-Off Dinamis & Rollback 'tidak_hadir'
+  // ============================================================================
+  const s37 = registerSuite(
+    "Suite 37 (BARU): Sinkronisasi Waktu Cut-Off Dinamis",
+    "lib/date.ts, actions/pengaturan.ts, actions/dashboard.ts, actions/presensi.ts"
+  );
+
+  const dateLibContent = fs.readFileSync(path.resolve(process.cwd(), "lib/date.ts"), "utf-8");
+  const pengaturanActionContent = fs.readFileSync(path.resolve(process.cwd(), "actions/pengaturan.ts"), "utf-8");
+  const dashboardActionContent = fs.readFileSync(path.resolve(process.cwd(), "actions/dashboard.ts"), "utf-8");
+  const presensiDynamicContent = fs.readFileSync(path.resolve(process.cwd(), "actions/presensi.ts"), "utf-8");
+  const pilihStatusPageContent = fs.readFileSync(path.resolve(process.cwd(), "app/guru/pilih-status/page.tsx"), "utf-8");
+  const kepsekPageContent = fs.readFileSync(path.resolve(process.cwd(), "app/kepsek/page.tsx"), "utf-8");
+
+  assert(
+    s37,
+    "TC-DYN-01",
+    "getFaseWaktuSekolah Menerima Parameter jam_masuk & jam_cutoff Dinamis",
+    "Memeriksa signature fungsi lib/date.ts dan pemakaian di dashboard/kepsek",
+    dateLibContent.includes("jamMasukStr: string = JAM_MASUK_SEKOLAH") &&
+      dateLibContent.includes("jamCutoffStr: string = JAM_CUTOFF_ABSENSI") &&
+      dashboardActionContent.includes("getFaseWaktuSekolah(sysConfig.jam_masuk, sysConfig.jam_cutoff)") &&
+      kepsekPageContent.includes("getFaseWaktuSekolah(sysConfig?.jam_masuk, sysConfig?.jam_cutoff)"),
+    "Fase waktu sekolah kini tersinkron penuh dengan pengaturan_sistem di backend dan UI Kepsek."
+  );
+
+  assert(
+    s37,
+    "TC-DYN-02",
+    "Keamanan & Rollback Otomatis di upsertPengaturanSistem",
+    "Memastikan requireAdmin, validasi format/urutan jam, dan cleanup tidak_hadir hari ini saat cut-off diperpanjang",
+    pengaturanActionContent.includes("await requireAdmin()") &&
+      pengaturanActionContent.includes("if (jamMasukNorm >= jamCutoffNorm)") &&
+      pengaturanActionContent.includes('if (!isPastCutoffTodayWIB(jamCutoffNorm))') &&
+      pengaturanActionContent.includes('.eq("status", "tidak_hadir")'),
+    "Perpanjangan jam cut-off dilindungi requireAdmin dan otomatis membersihkan tidak_hadir prematur hari ini."
+  );
+
+  assert(
+    s37,
+    "TC-DYN-03",
+    "Pembersihan tidak_hadir Prematur di cekStatusAbsensiHariIni & submitPresensiMasukAction",
+    "Memastikan record tidak_hadir hari ini dihapus jika !isPastCutoffTodayWIB(cutoffJam)",
+    presensiDynamicContent.includes('if (data.status === "tidak_hadir" && tanggal === today && !isWeekendWIB(today))') &&
+      presensiDynamicContent.includes('if (existingData.status === "tidak_hadir" && !isPastCutoffTodayWIB(cutoffJam))'),
+    "Guru tidak lagi terkunci pada status tidak_hadir jika batas waktu diperpanjang (bahkan langsung di DB)."
+  );
+
+  assert(
+    s37,
+    "TC-DYN-04",
+    "Status tidak_hadir Tidak Dikunci Permanen di sessionStorage Browser",
+    "Memeriksa app/guru/pilih-status/page.tsx selalu memvalidasi ulang status tidak_hadir ke server",
+    pilihStatusPageContent.includes('cachedStatus === "tidak_hadir"') &&
+      pilihStatusPageContent.includes('if (resolvedStatus !== "tidak_hadir")'),
+    "Perubahan jam cut-off oleh admin langsung berlaku tanpa memaksa guru logout."
+  );
+
+  // ============================================================================
   // REKAPITULASI & CETAK MATRIKS HASIL PENGUJIAN
   // ============================================================================
   let totalCases = 0;

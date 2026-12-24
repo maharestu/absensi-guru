@@ -237,17 +237,27 @@ export async function sinkronisasiTidakHadirHarian(targetDate?: string): Promise
 
 export async function getKepsekStats(): Promise<KepsekStats> {
   const today = getTodayWIB();
-  const fase = getFaseWaktuSekolah();
+  const [statusOp, sysConfig] = await Promise.all([
+    getStatusOperasionalHariIni(today),
+    getPengaturanSistem(),
+  ]);
+  const fase = getFaseWaktuSekolah(sysConfig.jam_masuk, sysConfig.jam_cutoff);
   const isEffective = today >= TANGGAL_MULAI_TIDAK_HADIR;
   const isSetelahPulang = fase === "setelah_pulang" && isEffective;
-
-  // Cek status operasional harian (libur panjang, tanggal merah, weekend)
-  const statusOp = await getStatusOperasionalHariIni(today);
   const isOperasional = statusOp.isOperasional;
 
-  // Jika waktu pulang sudah tiba di hari operasional, lakukan sinkronisasi otomatis ke database
-  if (isSetelahPulang && isOperasional) {
-    await sinkronisasiTidakHadirHarian(today);
+  // Jika waktu pulang sudah tiba di hari operasional, sinkronkan ke DB.
+  // Sebaliknya jika cut-off belum tiba (mis. diperpanjang admin), bersihkan tidak_hadir prematur hari ini.
+  if (isOperasional) {
+    if (isSetelahPulang) {
+      await sinkronisasiTidakHadirHarian(today);
+    } else if (!isPastCutoffTodayWIB(sysConfig.jam_cutoff)) {
+      await supabaseAdmin
+        .from("absensi_masuk")
+        .delete()
+        .eq("tanggal", today)
+        .eq("status", "tidak_hadir");
+    }
   }
 
   // Hitung total guru aktif
@@ -289,22 +299,32 @@ export async function getKepsekStats(): Promise<KepsekStats> {
 
 export async function getKehadiranHariIni(): Promise<KehadiranHariIni[]> {
   const today = getTodayWIB();
-  const fase = getFaseWaktuSekolah();
+  const [statusOp, sysConfig] = await Promise.all([
+    getStatusOperasionalHariIni(today),
+    getPengaturanSistem(),
+  ]);
+  const fase = getFaseWaktuSekolah(sysConfig.jam_masuk, sysConfig.jam_cutoff);
   const isEffective = today >= TANGGAL_MULAI_TIDAK_HADIR;
   const isSetelahPulang = fase === "setelah_pulang" && isEffective;
-  
-  // Cek status operasional harian
-  const statusOp = await getStatusOperasionalHariIni(today);
   const isLibur = !statusOp.isOperasional;
   const statusBelumAbsen = isSetelahPulang ? "Tidak Hadir" : "Belum Hadir";
 
-  // Jika waktu pulang sudah tiba di hari operasional, lakukan sinkronisasi otomatis ke database
-  if (isSetelahPulang && !isLibur) {
-    await sinkronisasiTidakHadirHarian(today);
+  // Jika waktu pulang sudah tiba di hari operasional, sinkronkan ke DB.
+  // Sebaliknya jika cut-off belum tiba (mis. diperpanjang admin), bersihkan tidak_hadir prematur hari ini.
+  if (!isLibur) {
+    if (isSetelahPulang) {
+      await sinkronisasiTidakHadirHarian(today);
+    } else if (!isPastCutoffTodayWIB(sysConfig.jam_cutoff)) {
+      await supabaseAdmin
+        .from("absensi_masuk")
+        .delete()
+        .eq("tanggal", today)
+        .eq("status", "tidak_hadir");
+    }
   }
 
-  // 1. Ambil semua data absensi masuk hari ini, data master guru aktif & konfigurasi sistem dinamis
-  const [absensiRes, guruRes, sysConfig] = await Promise.all([
+  // 1. Ambil semua data absensi masuk hari ini & data master guru aktif
+  const [absensiRes, guruRes] = await Promise.all([
     supabaseAdmin
       .from("absensi_masuk")
       .select("id, guru_id, status, waktu_submit, foto_absensi, file_bukti_izin_sakit")
@@ -313,7 +333,6 @@ export async function getKehadiranHariIni(): Promise<KehadiranHariIni[]> {
       .from("guru")
       .select("id, nama")
       .eq("status", "aktif"),
-    getPengaturanSistem(),
   ]);
 
   if (absensiRes.error) throw new Error(absensiRes.error.message);

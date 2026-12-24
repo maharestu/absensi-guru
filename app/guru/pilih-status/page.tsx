@@ -106,12 +106,18 @@ export default function PilihStatusPage() {
       // Validasi: cache hanya berlaku untuk guru yang sama pada hari yang sama
       const cachedGuruId = sessionStorage.getItem("absensi_guru_id");
       const cachedTanggal = sessionStorage.getItem("absensi_tanggal");
+      const cachedStatus = (sessionStorage.getItem("absensi_status") || "").toLowerCase();
       const sessCompleted = sessionStorage.getItem("absensi_completed") === "true";
       const dynamic = getDynamicDateTime();
       const todayWIB = getTodayWIB();
 
-      // Jika guru_id berbeda ATAU tanggal berbeda, bersihkan cache lama
-      if ((cachedGuruId && cachedGuruId !== user.guru_id) || (cachedTanggal && cachedTanggal !== todayWIB)) {
+      // Jika guru_id berbeda, tanggal berbeda, atau status cache adalah 'tidak_hadir'
+      // (harus selalu diverifikasi ulang ke server jika admin memperpanjang jam cut-off), bersihkan cache lama
+      if (
+        (cachedGuruId && cachedGuruId !== user.guru_id) ||
+        (cachedTanggal && cachedTanggal !== todayWIB) ||
+        cachedStatus === "tidak_hadir"
+      ) {
         sessionStorage.removeItem("absensi_completed");
         sessionStorage.removeItem("absensi_status");
         sessionStorage.removeItem("absensi_time");
@@ -122,7 +128,7 @@ export default function PilihStatusPage() {
         if (isMounted) {
           setIsAlreadyAbsen(true);
           setAbsenData({
-            status: sessionStorage.getItem("absensi_status") ?? "hadir",
+            status: cachedStatus || "hadir",
             time: sessionStorage.getItem("absensi_time") ?? dynamic.time,
             date: sessionStorage.getItem("absensi_date") ?? dynamic.date,
           });
@@ -136,17 +142,28 @@ export default function PilihStatusPage() {
         
         if (isMounted) {
           if (result.completed) {
-            sessionStorage.setItem("absensi_completed", "true");
-            sessionStorage.setItem("absensi_status", result.status || "hadir");
-            sessionStorage.setItem("absensi_guru_id", user.guru_id);
-            sessionStorage.setItem("absensi_tanggal", todayWIB);
-            
             const dbDate = result.waktu ? new Date(result.waktu) : new Date();
             const timeStr = formatJamWIB(dbDate);
             const dateStr = formatTanggalLengkap(dbDate);
-            
-            sessionStorage.setItem("absensi_time", timeStr);
-            sessionStorage.setItem("absensi_date", dateStr);
+            const resolvedStatus = (result.status || "hadir").toLowerCase();
+
+            // Jangan kunci permanen status 'tidak_hadir' di sessionStorage agar perubahan jam cut-off
+            // dari admin langsung terlihat tanpa perlu logout.
+            if (resolvedStatus !== "tidak_hadir") {
+              sessionStorage.setItem("absensi_completed", "true");
+              sessionStorage.setItem("absensi_status", result.status || "hadir");
+              sessionStorage.setItem("absensi_guru_id", user.guru_id);
+              sessionStorage.setItem("absensi_tanggal", todayWIB);
+              sessionStorage.setItem("absensi_time", timeStr);
+              sessionStorage.setItem("absensi_date", dateStr);
+            } else {
+              sessionStorage.removeItem("absensi_completed");
+              sessionStorage.removeItem("absensi_status");
+              sessionStorage.removeItem("absensi_time");
+              sessionStorage.removeItem("absensi_date");
+              sessionStorage.removeItem("absensi_tanggal");
+              sessionStorage.removeItem("absensi_guru_id");
+            }
 
             setIsAlreadyAbsen(true);
             setAbsenData({
@@ -155,6 +172,12 @@ export default function PilihStatusPage() {
               date: dateStr,
             });
           } else {
+            sessionStorage.removeItem("absensi_completed");
+            sessionStorage.removeItem("absensi_status");
+            sessionStorage.removeItem("absensi_time");
+            sessionStorage.removeItem("absensi_date");
+            sessionStorage.removeItem("absensi_tanggal");
+            sessionStorage.removeItem("absensi_guru_id");
             setIsAlreadyAbsen(false);
           }
         }

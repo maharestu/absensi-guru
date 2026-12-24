@@ -30,7 +30,7 @@ export async function cekStatusAbsensiHariIni(guruId: string, tanggal: string) {
   try {
     const { data, error } = await supabaseAdmin
       .from("absensi_masuk")
-      .select("status, waktu_submit, waktu_pulang")
+      .select("id, status, waktu_submit, waktu_pulang")
       .eq("guru_id", guruId)
       .eq("tanggal", tanggal)
       .maybeSingle();
@@ -40,7 +40,24 @@ export async function cekStatusAbsensiHariIni(guruId: string, tanggal: string) {
       return { completed: false };
     }
 
+    const today = getTodayWIB();
+
     if (data) {
+      // Jika record hari ini berstatus 'tidak_hadir' namun jam cut-off dinamis belum terlewati
+      // (mis. admin memperpanjang batas absen), bersihkan record prematur tersebut agar guru bisa absen.
+      if (data.status === "tidak_hadir" && tanggal === today && !isWeekendWIB(today)) {
+        const sysConfig = await getPengaturanSistem();
+        const cutoffJam = sysConfig.jam_cutoff || JAM_CUTOFF_ABSENSI;
+        if (!isPastCutoffTodayWIB(cutoffJam)) {
+          await supabaseAdmin
+            .from("absensi_masuk")
+            .delete()
+            .eq("id", data.id)
+            .eq("status", "tidak_hadir");
+          return { completed: false };
+        }
+      }
+
       return {
         completed: true,
         status: data.status,
@@ -52,7 +69,6 @@ export async function cekStatusAbsensiHariIni(guruId: string, tanggal: string) {
 
     // Jika belum ada record dan tanggalnya adalah hari ini (hari kerja):
     // Evaluasi apakah waktu saat ini telah melewati batas cut-off harian
-    const today = getTodayWIB();
     if (tanggal === today && !isWeekendWIB(today)) {
       const sysConfig = await getPengaturanSistem();
       const cutoffJam = sysConfig.jam_cutoff || JAM_CUTOFF_ABSENSI;
@@ -190,13 +206,25 @@ export async function submitPresensiMasukAction(formData: FormData) {
     // CEK DUPLIKASI SEBELUM UPLOAD FOTO (Mencegah pemborosan storage)
     const { data: existingData } = await supabaseAdmin
       .from("absensi_masuk")
-      .select("id")
+      .select("id, status")
       .eq("guru_id", guruId)
       .eq("tanggal", tanggal)
       .maybeSingle();
 
     if (existingData) {
-      throw new Error("Anda sudah melakukan absensi untuk tanggal ini.");
+      // Jika record yang ada adalah 'tidak_hadir' otomatis padahal jam cut-off baru belum lewat, hapus agar bisa absen.
+      if (existingData.status === "tidak_hadir" && !isPastCutoffTodayWIB(cutoffJam)) {
+        const { error: cleanupErr } = await supabaseAdmin
+          .from("absensi_masuk")
+          .delete()
+          .eq("id", existingData.id)
+          .eq("status", "tidak_hadir");
+        if (cleanupErr) {
+          throw new Error(cleanupErr.message);
+        }
+      } else {
+        throw new Error("Anda sudah melakukan absensi untuk tanggal ini.");
+      }
     }
 
     if (status === "hadir") {

@@ -20,6 +20,8 @@ import { PhotoOverlay } from "@/components/kepsek/PhotoOverlay";
 import { ScrollingStatCards, StatCardItem } from "@/components/ui/ScrollingStatCards";
 import {
   getStatusOperasionalHariIni,
+  getPengaturanSistem,
+  PengaturanSistem,
   StatusOperasionalHariIni,
 } from "@/actions/pengaturan";
 import FullScreenLoader from "@/components/ui/full-screen-loader";
@@ -50,6 +52,7 @@ export default function KepsekDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [photoOverlayUrl, setPhotoOverlayUrl] = useState<string | null>(null);
   const [statusOp, setStatusOp] = useState<StatusOperasionalHariIni | null>(null);
+  const [sysConfig, setSysConfig] = useState<PengaturanSistem | null>(null);
 
   // Pagination items per page
   const itemsPerPage = 10;
@@ -114,18 +117,20 @@ export default function KepsekDashboardPage() {
   useEffect(() => {
     async function loadData() {
       try {
-        const [statsData, hadirData, mengajarData, opData, pulangData] = await Promise.all([
+        const [statsData, hadirData, mengajarData, opData, pulangData, configData] = await Promise.all([
           getKepsekStats(),
           getKehadiranHariIni(),
           getMengajarHariIni(),
           getStatusOperasionalHariIni(),
           getPulangHariIni(),
+          getPengaturanSistem(),
         ]);
         setStats(statsData);
         setKehadiran(hadirData);
         setMengajar(mengajarData);
         setStatusOp(opData);
         setPulang(pulangData);
+        setSysConfig(configData);
       } catch (err) {
         console.error("Gagal memuat data dashboard kepsek:", err);
       } finally {
@@ -135,7 +140,7 @@ export default function KepsekDashboardPage() {
     loadData();
   }, []);
 
-  const fase = getFaseWaktuSekolah();
+  const fase = getFaseWaktuSekolah(sysConfig?.jam_masuk, sysConfig?.jam_cutoff);
   const isEffective = getTodayWIB() >= TANGGAL_MULAI_TIDAK_HADIR;
 
   let belumAbsenLabel = "Belum Absen";
