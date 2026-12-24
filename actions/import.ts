@@ -75,9 +75,14 @@ import { normalizeTimeString } from "@/lib/format";
 const normKelas = (nama: string) => (nama || "").trim().toUpperCase();
 const normMapel = (m: string) => (m || "").trim().toUpperCase();
 
-export async function importExcelData(data: ParsedData) {
+export type ImportExcelOptions = {
+  replaceExistingSchedules?: boolean;
+};
+
+export async function importExcelData(data: ParsedData, options?: ImportExcelOptions) {
   await requireAdmin();
   const supabase = supabaseAdmin;
+  const replaceExistingSchedules = Boolean(options?.replaceExistingSchedules);
 
   const payloadError = validateParsedPayload(data);
   if (payloadError) {
@@ -557,6 +562,7 @@ export async function importExcelData(data: ParsedData) {
     const jadwalsToInsert: any[] = [];
     const jadwalsToUpdate: { id: string; guru_id: string; mata_pelajaran: string; status?: string }[] = [];
     const inFlightSlotSet = new Set<string>();
+    const activeJadwalIdsFromExcel = new Set<string>();
     const resolvedJadwalsForConflictCheck: {
       guruId: string;
       guruNama: string;
@@ -606,6 +612,9 @@ export async function importExcelData(data: ParsedData) {
       // A. Jika jadwal persis sama sudah ada di DB:
       if (exactJadwalMap.has(exactKey)) {
         const existingExact = exactJadwalMap.get(exactKey);
+        if (existingExact?.id) {
+          activeJadwalIdsFromExcel.add(existingExact.id);
+        }
         // IMPORT-FIRST: Jika jadwal persis sama ada di DB tapi statusnya nonaktif, aktifkan kembali!
         if (existingExact && existingExact.status !== "aktif") {
           jadwalsToUpdate.push({
@@ -623,6 +632,9 @@ export async function importExcelData(data: ParsedData) {
       // Update jadwal yang sudah ada (menghindari jam kembar/data rusak di kelas yang sama)
       if (slotMap.has(slotKey)) {
         const existingRow = slotMap.get(slotKey);
+        if (existingRow?.id) {
+          activeJadwalIdsFromExcel.add(existingRow.id);
+        }
         jadwalsToUpdate.push({
           id: existingRow.id,
           guru_id: guruDb.id,
@@ -684,11 +696,44 @@ export async function importExcelData(data: ParsedData) {
 
     // Batch insert jadwal baru
     if (jadwalsToInsert.length > 0) {
-      const { error: insertJadwalErr } = await supabase
+      const { data: insertedJadwals, error: insertJadwalErr } = await supabase
         .from("jadwal")
-        .insert(jadwalsToInsert);
+        .insert(jadwalsToInsert)
+        .select("id");
 
       if (insertJadwalErr) throw insertJadwalErr;
+
+      for (const row of insertedJadwals || []) {
+        if (row?.id) activeJadwalIdsFromExcel.add(row.id);
+      }
+    }
+
+    // Mode Ganti Jadwal (arsipkan jadwal lama ke 'nonaktif' tanpa menghapus riwayat absensi_mengajar)
+    // Guard anti-wipe: hanya jalan jika opsi aktif DAN ada minimal 1 jadwal valid dari Excel baru.
+    let jadwalsDeactivated = 0;
+    if (replaceExistingSchedules && activeJadwalIdsFromExcel.size > 0) {
+      const idsToDeactivate = (existingJadwal || [])
+        .filter((j) => j.status === "aktif" && !activeJadwalIdsFromExcel.has(j.id))
+        .map((j) => j.id);
+
+      const CHUNK_SIZE = 100;
+      for (let i = 0; i < idsToDeactivate.length; i += CHUNK_SIZE) {
+        const chunk = idsToDeactivate.slice(i, i + CHUNK_SIZE);
+        const { error: deactivateErr } = await supabase
+          .from("jadwal")
+          .update({ status: "nonaktif" })
+          .in("id", chunk);
+        if (deactivateErr) {
+          console.error("Gagal menonaktifkan sebagian jadwal lama:", deactivateErr);
+          warnings.push(`Gagal mengarsipkan ${chunk.length} jadwal lama ke status nonaktif.`);
+        } else {
+          jadwalsDeactivated += chunk.length;
+        }
+      }
+    } else if (replaceExistingSchedules && activeJadwalIdsFromExcel.size === 0) {
+      warnings.push(
+        "Mode ganti jadwal dilewati karena tidak ada jadwal valid yang diproses dari file Excel (jadwal lama tetap aman aktif)."
+      );
     }
 
     // Konsolidasi otomatis jika ada jadwal-jadwal yang terpotong jam istirahat sekolah
@@ -708,6 +753,7 @@ export async function importExcelData(data: ParsedData) {
         kelasesInserted: kelasesToInsert.length,
         jadwalsInserted: jadwalsToInsert.length,
         jadwalsUpdated: jadwalsToUpdate.length,
+        jadwalsDeactivated,
       },
       warnings,
       skippedWeekendJadwal,

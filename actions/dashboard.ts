@@ -89,7 +89,7 @@ export async function getAdminStats(): Promise<AdminStats> {
       .from("guru")
       .select("id", { count: "exact", head: true })
       .eq("status", "aktif"),
-    supabaseAdmin.from("jadwal").select("id", { count: "exact", head: true }),
+    supabaseAdmin.from("jadwal").select("id", { count: "exact", head: true }).eq("status", "aktif"),
     supabaseAdmin.from("akun").select("id", { count: "exact", head: true }),
   ]);
 

@@ -28,6 +28,7 @@ export default function ImportDataPage() {
   const [selectedExtraPtkNames, setSelectedExtraPtkNames] = useState<string[]>([]);
   const [kbmOnlyGurus, setKbmOnlyGurus] = useState<{ kode: string; nama: string }[]>([]);
   const [skippedWeekendJadwal, setSkippedWeekendJadwal] = useState(0);
+  const [replaceExistingSchedules, setReplaceExistingSchedules] = useState(false);
   const [showSkippedAccordion, setShowSkippedAccordion] = useState(false);
 
   const [isParsing, setIsParsing] = useState(false);
@@ -75,6 +76,7 @@ export default function ImportDataPage() {
       setImportWarnings([]);
       setNewUsernames([]);
       setSkippedWeekendJadwal(0);
+      setReplaceExistingSchedules(false);
       setImportError("");
     }
   };
@@ -87,6 +89,7 @@ export default function ImportDataPage() {
     setImportWarnings([]);
     setNewUsernames([]);
     setSkippedWeekendJadwal(0);
+    setReplaceExistingSchedules(false);
     setImportError("");
   };
 
@@ -127,6 +130,7 @@ export default function ImportDataPage() {
       setKbmOnlyGurus(result.kbmOnlyGurus || []);
       setSkippedWeekendJadwal(result.skippedWeekendJadwal || 0);
       setSelectedExtraPtkNames([]);
+      setReplaceExistingSchedules(false);
       setShowSkippedAccordion(false);
     } catch (err: any) {
       console.error("Kesalahan parsing:", err);
@@ -152,10 +156,13 @@ export default function ImportDataPage() {
         .map((p) => ({ ...p, forceInclude: true }));
       const finalPtkList = [...parsedData.ptk, ...extraPtks];
 
-      const result = await importExcelData({
-        ...parsedData,
-        ptk: finalPtkList,
-      });
+      const result = await importExcelData(
+        {
+          ...parsedData,
+          ptk: finalPtkList,
+        },
+        { replaceExistingSchedules }
+      );
 
       if (result.success) {
         setImportSuccess(true);
@@ -167,6 +174,7 @@ export default function ImportDataPage() {
         setSelectedExtraPtkNames([]);
         setKbmOnlyGurus([]);
         setSkippedWeekendJadwal(0);
+        setReplaceExistingSchedules(false);
         setFileWorkbook(null);
       } else {
         throw new Error(result.error);
@@ -336,6 +344,11 @@ export default function ImportDataPage() {
                       <span className="px-2.5 py-1 rounded-lg bg-emerald-100">
                         Akun: +{importStats.akunsInserted} baru
                       </span>
+                      {importStats.jadwalsDeactivated > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900">
+                          Jadwal diarsipkan: {importStats.jadwalsDeactivated}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -385,7 +398,7 @@ export default function ImportDataPage() {
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
           <div
             className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
-            onClick={() => setParsedData(null)}
+            onClick={() => { setParsedData(null); setReplaceExistingSchedules(false); }}
           ></div>
           <div className="relative bg-white rounded-2xl sm:rounded-3xl w-full max-w-[560px] max-h-[90vh] shadow-2xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-200">
             {/* Header */}
@@ -397,7 +410,7 @@ export default function ImportDataPage() {
                 </p>
               </div>
               <button
-                onClick={() => setParsedData(null)}
+                onClick={() => { setParsedData(null); setReplaceExistingSchedules(false); }}
                 className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -457,6 +470,28 @@ export default function ImportDataPage() {
                   </p>
                 </div>
               )}
+
+              {/* Opsi Ganti Semua Jadwal Lama (Arsip ke Nonaktif) */}
+              <label className={`flex items-start gap-3 p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer select-none ${
+                replaceExistingSchedules
+                  ? "bg-amber-50 border-amber-300 shadow-xs"
+                  : "bg-slate-50/70 border-slate-200 hover:border-slate-300"
+              }`}>
+                <input
+                  type="checkbox"
+                  checked={replaceExistingSchedules}
+                  onChange={(e) => setReplaceExistingSchedules(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-amber-600 accent-amber-600 shrink-0 cursor-pointer"
+                />
+                <div className="space-y-0.5 text-xs">
+                  <p className="font-bold text-slate-900">
+                    Ganti semua jadwal lama (arsipkan ke Nonaktif)
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    Cocok untuk pergantian tahun ajaran baru. Jadwal lama yang tidak ada di file Excel ini akan dinonaktifkan; riwayat absensi mengajar lama tetap aman.
+                  </p>
+                </div>
+              </label>
 
               {/* Accordion Guru Non-KBM yang dilewati */}
               {skippedPtkGurus.length > 0 && (

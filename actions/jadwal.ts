@@ -66,7 +66,8 @@ export async function getJadwalByGuruAndHari(
       *,
       guru:guru_id ( id, nama, nip ),
       kelas:kelas_id ( id, nama_kelas )
-    `);
+    `)
+    .eq("status", "aktif");
 
   if (guruId) query = query.eq("guru_id", guruId);
   if (kelasId) query = query.eq("kelas_id", kelasId);

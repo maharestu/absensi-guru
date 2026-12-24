@@ -329,13 +329,13 @@ export async function submitPresensiMengajarAction(formData: FormData) {
     // Ambil jadwal
     const { data: jadwal } = await supabaseAdmin
       .from("jadwal")
-      .select("id, guru_id, hari, jam_mulai, jam_selesai")
+      .select("id, guru_id, hari, jam_mulai, jam_selesai, status")
       .eq("id", jadwalId)
       .single();
 
     const expectedHari = getHariWIB();
-    if (!jadwal || jadwal.guru_id !== guruId || jadwal.hari.toLowerCase() !== expectedHari) {
-      throw new Error("Jadwal tidak valid.");
+    if (!jadwal || jadwal.status !== "aktif" || jadwal.guru_id !== guruId || jadwal.hari.toLowerCase() !== expectedHari) {
+      throw new Error("Jadwal tidak valid atau sudah tidak aktif.");
     }
 
     // Validasi waktu

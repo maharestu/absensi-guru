@@ -3785,6 +3785,68 @@ async function runAllTests() {
   );
 
   // ============================================================================
+  // SUITE 38 (BARU): Mode Ganti Jadwal (Arsip Nonaktif) & Filter Status Aktif
+  // ============================================================================
+  const s38 = registerSuite(
+    "Suite 38 (BARU): Arsip Jadwal Nonaktif Saat Import",
+    "actions/import.ts, actions/jadwal.ts, actions/presensi.ts, components/admin/ScheduleManagerClient.tsx"
+  );
+
+  const jadwalActionContent = fs.readFileSync(path.resolve(process.cwd(), "actions/jadwal.ts"), "utf-8");
+  const scheduleManagerContent = fs.readFileSync(
+    path.resolve(process.cwd(), "components/admin/ScheduleManagerClient.tsx"),
+    "utf-8"
+  );
+
+  assert(
+    s38,
+    "TC-ARC-01",
+    "Mode Ganti Jadwal Aman dengan Guard Anti-Wipe & Chunking",
+    "Memastikan replaceExistingSchedules default false, memakai activeJadwalIdsFromExcel.size > 0, dan update status nonaktif tanpa DELETE",
+    importActionContent.includes("replaceExistingSchedules = Boolean(options?.replaceExistingSchedules)") &&
+      importActionContent.includes("replaceExistingSchedules && activeJadwalIdsFromExcel.size > 0") &&
+      importActionContent.includes('update({ status: "nonaktif" })') &&
+      importActionContent.includes("jadwalsDeactivated"),
+    "Jadwal lama hanya diarsipkan ke 'nonaktif' jika opsi aktif dan jadwal valid tersedia; riwayat absensi mengajar tetap utuh."
+  );
+
+  assert(
+    s38,
+    "TC-ARC-02",
+    "Filter status = 'aktif' di Query Jadwal Guru, Presensi, dan Statistik Admin",
+    "Memastikan getJadwalByGuruAndHari, submitPresensiMengajarAction, dan getAdminStats menyaring jadwal aktif",
+    jadwalActionContent.includes('.eq("status", "aktif")') &&
+      presensiDynamicContent.includes('jadwal.status !== "aktif"') &&
+      dashboardActionContent.includes('.from("jadwal").select("id", { count: "exact", head: true }).eq("status", "aktif")'),
+    "Jadwal arsip tidak muncul di portal guru, tidak bisa diabsen, dan tidak dihitung di statistik jadwal aktif."
+  );
+
+  assert(
+    s38,
+    "TC-ARC-03",
+    "Checkbox Opsional Ganti Jadwal & Ringkasan Arsip di UI Import",
+    "Memeriksa state default false dan pengiriman options replaceExistingSchedules ke importExcelData",
+    importPageContent.includes("useState(false)") &&
+      importPageContent.includes("replaceExistingSchedules") &&
+      importPageContent.includes("Ganti semua jadwal lama (arsipkan ke Nonaktif)") &&
+      importPageContent.includes("jadwalsDeactivated"),
+    "Admin dapat memilih mode ganti jadwal secara eksplisit dan melihat jumlah jadwal yang diarsipkan."
+  );
+
+  assert(
+    s38,
+    "TC-ARC-04",
+    "Filter Status Aktif / Nonaktif / Semua & Badge di Kelola Jadwal Admin",
+    "Memeriksa ScheduleManagerClient memiliki statusFilter default aktif dan badge Nonaktif",
+    scheduleManagerContent.includes('useState<"aktif" | "nonaktif" | "semua">("aktif")') &&
+      scheduleManagerContent.includes("Aktif ({countAktif})") &&
+      scheduleManagerContent.includes("Nonaktif ({countNonaktif})") &&
+      scheduleManagerContent.includes("Semua ({schedules.length})") &&
+      scheduleManagerContent.includes("bg-slate-200 text-slate-600 uppercase tracking-wide"),
+    "Jadwal arsip terpisah rapi dengan badge Nonaktif dan filter status di halaman Admin Kelola Jadwal."
+  );
+
+  // ============================================================================
   // REKAPITULASI & CETAK MATRIKS HASIL PENGUJIAN
   // ============================================================================
   let totalCases = 0;

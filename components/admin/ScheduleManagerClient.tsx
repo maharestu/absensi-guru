@@ -27,6 +27,7 @@ export default function ScheduleManagerClient() {
   const [kelasList, setKelasList] = useState<Kelas[]>([]);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"aktif" | "nonaktif" | "semua">("aktif");
   const [isLoaded, setIsLoaded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -72,7 +73,7 @@ export default function ScheduleManagerClient() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery]); 
+  }, [searchQuery, statusFilter]); 
   const loadAllData = async () => {
     try {
       const [jData, gData, kData] = await Promise.all([
@@ -100,8 +101,16 @@ export default function ScheduleManagerClient() {
     loadAllData();
   }, []);
 
+  const countAktif = schedules.filter((s) => (s.status || "aktif") === "aktif").length;
+  const countNonaktif = schedules.filter((s) => s.status === "nonaktif").length;
+
   // Filtered schedules
   const filteredSchedules = schedules.filter((s) => {
+    const rowStatus = s.status || "aktif";
+    if (statusFilter !== "semua" && rowStatus !== statusFilter) {
+      return false;
+    }
+
     const q = searchQuery.toLowerCase();
     const matpel = (s.mata_pelajaran || "").toLowerCase();
     const guruNama = (s.guru?.nama || "").toLowerCase();
@@ -282,15 +291,53 @@ export default function ScheduleManagerClient() {
       </div>
 
       {/* Filter / Search Bar */}
-      <div className="bg-white rounded-2xl border border-slate-100 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="relative w-full sm:w-[280px]">
-          <input
-            type="text"
-            placeholder="Cari mapel / guru / kelas..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full px-4 py-2.5 rounded-xl bg-[#f0f4f9] text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-100 border border-transparent transition-all"
-          />
+      <div className="bg-white rounded-2xl border border-slate-100 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full lg:w-auto">
+          <div className="relative w-full sm:w-[280px]">
+            <input
+              type="text"
+              placeholder="Cari mapel / guru / kelas..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full px-4 py-2.5 rounded-xl bg-[#f0f4f9] text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-100 border border-transparent transition-all"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setStatusFilter("aktif")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                statusFilter === "aktif"
+                  ? "bg-blue-600 text-white shadow-2xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
+              }`}
+            >
+              Aktif ({countAktif})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("nonaktif")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                statusFilter === "nonaktif"
+                  ? "bg-slate-700 text-white shadow-2xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
+              }`}
+            >
+              Nonaktif ({countNonaktif})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("semua")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                statusFilter === "semua"
+                  ? "bg-slate-900 text-white shadow-2xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
+              }`}
+            >
+              Semua ({schedules.length})
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -335,8 +382,10 @@ export default function ScheduleManagerClient() {
                 </td>
               </tr>
             ) : (
-              paginatedList.map((jadwal) => (
-                <tr key={jadwal.id} className="hover:bg-slate-50/60 transition-colors">
+              paginatedList.map((jadwal) => {
+                const isNonaktif = jadwal.status === "nonaktif";
+                return (
+                <tr key={jadwal.id} className={`hover:bg-slate-50/60 transition-colors ${isNonaktif ? "opacity-70" : ""}`}>
                   <td className="py-4 font-semibold text-slate-900 capitalize">
                     {jadwal.hari}
                   </td>
@@ -344,7 +393,14 @@ export default function ScheduleManagerClient() {
                     {jadwal.jam_mulai.slice(0, 5)} - {jadwal.jam_selesai.slice(0, 5)}
                   </td>
                   <td className="py-4 font-semibold text-slate-800">
-                    {jadwal.mata_pelajaran}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{jadwal.mata_pelajaran}</span>
+                      {isNonaktif && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 uppercase tracking-wide">
+                          Nonaktif
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="py-4 text-slate-600 font-medium">
                     {jadwal.kelas?.nama_kelas || "-"}
@@ -371,7 +427,8 @@ export default function ScheduleManagerClient() {
                     </div>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
