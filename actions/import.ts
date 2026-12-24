@@ -6,6 +6,10 @@ import { requireAdmin } from "@/lib/session";
 import { cleanNameString, isNameMatch } from "@/lib/name-matcher";
 import { konsolidasiJadwalTerpotongIstirahat } from "@/actions/jadwal";
 import { handleActionError } from "@/lib/error-handler";
+import {
+  detectTeacherScheduleConflicts,
+  filterValidHariJadwal,
+} from "@/lib/excel-parser";
 
 export type ParsedData = {
   ptk: {
@@ -15,6 +19,7 @@ export type ParsedData = {
     jenisPtk: string;
     noTelepon?: string;
     jabatan?: string;
+    forceInclude?: boolean;
   }[];
   legendaGuru: Record<string, string>;
   legendaMapel: Record<string, string>;
@@ -28,6 +33,36 @@ export type ParsedData = {
     jamSelesai: string;
   }[];
 };
+
+const MAX_IMPORT_PTK = 5000;
+const MAX_IMPORT_KELAS = 500;
+const MAX_IMPORT_JADWAL = 20000;
+const TIME_HHMMSS_REGEX = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
+
+function validateParsedPayload(data: ParsedData): string | null {
+  if (!data || typeof data !== "object") {
+    return "Format data import tidak valid.";
+  }
+  if (!Array.isArray(data.ptk) || !Array.isArray(data.kelases) || !Array.isArray(data.jadwals)) {
+    return "Struktur data import tidak lengkap (ptk/kelases/jadwals harus berupa daftar).";
+  }
+  if (!data.legendaGuru || typeof data.legendaGuru !== "object" || !data.legendaMapel || typeof data.legendaMapel !== "object") {
+    return "Struktur legenda guru atau mata pelajaran tidak valid.";
+  }
+  if (data.ptk.length > MAX_IMPORT_PTK) {
+    return `Jumlah data guru melebihi batas maksimal (${MAX_IMPORT_PTK} baris).`;
+  }
+  if (data.kelases.length > MAX_IMPORT_KELAS) {
+    return `Jumlah ruang kelas melebihi batas maksimal (${MAX_IMPORT_KELAS} kelas).`;
+  }
+  if (data.jadwals.length > MAX_IMPORT_JADWAL) {
+    return `Jumlah jadwal melebihi batas maksimal (${MAX_IMPORT_JADWAL} baris).`;
+  }
+  if (data.ptk.length === 0 && data.jadwals.length === 0) {
+    return "Tidak ada data guru maupun jadwal untuk diimport.";
+  }
+  return null;
+}
 
 // Fungsi bantuan untuk membuat random NIP
 function generateTempNip() {
@@ -43,6 +78,14 @@ const normMapel = (m: string) => (m || "").trim().toUpperCase();
 export async function importExcelData(data: ParsedData) {
   await requireAdmin();
   const supabase = supabaseAdmin;
+
+  const payloadError = validateParsedPayload(data);
+  if (payloadError) {
+    return { success: false, error: payloadError };
+  }
+
+  const warnings: string[] = [];
+  const newUsernames: string[] = [];
 
   try {
     // ==========================================
@@ -104,9 +147,10 @@ export async function importExcelData(data: ParsedData) {
     const akunsToInsert: any[] = [];
     const akunsToUpdate: { id: string; status?: string; nama?: string }[] = [];
 
-    const ptksLolosFilter = data.ptk.filter((p) =>
-      p.jenisPtk.toLowerCase().includes("guru")
-    );
+    const ptksLolosFilter = data.ptk.filter((p) => {
+      if (!p || typeof p.nama !== "string" || !p.nama.trim()) return false;
+      return Boolean(p.forceInclude) || (p.jenisPtk || "").toLowerCase().includes("guru");
+    });
 
     for (const p of ptksLolosFilter) {
       const rawNip =
@@ -247,22 +291,32 @@ export async function importExcelData(data: ParsedData) {
 
     // Jalankan pembaruan data guru yang sudah ada secara paralel
     if (gurusToUpdate.length > 0) {
-      await Promise.all(
+      const updateResults = await Promise.all(
         gurusToUpdate.map((g) => {
           const { id, ...dataToUpdate } = g;
           return supabase.from("guru").update(dataToUpdate).eq("id", id);
         })
       );
+      const failedGuruUpdates = updateResults.filter((r) => r.error);
+      if (failedGuruUpdates.length > 0) {
+        console.error("Gagal memperbarui sebagian data guru:", failedGuruUpdates.map((r) => r.error?.message));
+        warnings.push(`${failedGuruUpdates.length} pembaruan data guru gagal disimpan.`);
+      }
     }
 
     // Jalankan pembaruan data akun yang sudah ada (re-aktivasi status / nama)
     if (akunsToUpdate.length > 0) {
-      await Promise.all(
+      const akunUpdateResults = await Promise.all(
         akunsToUpdate.map((a) => {
           const { id, ...dataToUpdate } = a;
           return supabase.from("akun").update(dataToUpdate).eq("id", id);
         })
       );
+      const failedAkunUpdates = akunUpdateResults.filter((r) => r.error);
+      if (failedAkunUpdates.length > 0) {
+        console.error("Gagal memperbarui sebagian akun guru:", failedAkunUpdates.map((r) => r.error?.message));
+        warnings.push(`${failedAkunUpdates.length} pembaruan akun guru gagal disimpan.`);
+      }
     }
 
     // Insert Guru Baru dari PTK
@@ -300,11 +354,20 @@ export async function importExcelData(data: ParsedData) {
     }
 
     // Eksekusi insert akun baru jika ada (tidak menduplikasi akun yang sudah ada)
+    let akunsInsertedCount = 0;
     if (akunsToInsert.length > 0) {
       const { error: insertAkunErr } = await supabase
         .from("akun")
         .insert(akunsToInsert);
-      if (insertAkunErr) console.error("Gagal membuat akun:", insertAkunErr);
+      if (insertAkunErr) {
+        console.error("Gagal membuat akun:", insertAkunErr);
+        warnings.push(`Pembuatan ${akunsToInsert.length} akun guru baru gagal disimpan. Periksa halaman Kelola Akun.`);
+      } else {
+        akunsInsertedCount = akunsToInsert.length;
+        for (const a of akunsToInsert) {
+          newUsernames.push(a.username);
+        }
+      }
     }
 
     // ==========================================
@@ -321,10 +384,14 @@ export async function importExcelData(data: ParsedData) {
       dbKelasMap.set(normKelas(k.nama_kelas), k.id);
     });
 
-    const kelasesToInsert = data.kelases
-      .filter((k) => !dbKelasMap.has(normKelas(k)))
+    const validKelasesInput = data.kelases
+      .filter((k) => typeof k === "string" && k.trim().length > 0)
+      .map((k) => normKelas(k));
+
+    const kelasesToInsert = Array.from(new Set(validKelasesInput))
+      .filter((k) => !dbKelasMap.has(k))
       .map((k) => ({
-        nama_kelas: normKelas(k),
+        nama_kelas: k,
         kode_qr: crypto.randomUUID(),
       }));
 
@@ -349,8 +416,18 @@ export async function importExcelData(data: ParsedData) {
     const reactivatedGhostGuruIds = new Set<string>();
     const reactivatedGhostAkunIds = new Set<string>();
 
+    // Saring hari jadwal di luar ENUM hari_jadwal (senin-jumat) sebelum diproses
+    const { valid: validDayJadwals, skippedCount: skippedWeekendJadwal } =
+      filterValidHariJadwal(data.jadwals);
+
+    if (skippedWeekendJadwal > 0) {
+      warnings.push(
+        `${skippedWeekendJadwal} baris jadwal di luar hari Senin–Jumat (mis. Sabtu) dilewati karena sistem hanya mendukung hari kerja Senin–Jumat.`
+      );
+    }
+
     const missingGuruNamesSet = new Set<string>();
-    for (const j of data.jadwals) {
+    for (const j of validDayJadwals) {
       const namaGuruDiLegenda = data.legendaGuru[j.guruKode];
       if (!namaGuruDiLegenda) continue;
 
@@ -362,7 +439,14 @@ export async function importExcelData(data: ParsedData) {
         if (!reactivatedGhostGuruIds.has(matchedDbGuru.id)) {
           reactivatedGhostGuruIds.add(matchedDbGuru.id);
           matchedDbGuru.status = "aktif";
-          await supabase.from("guru").update({ status: "aktif" }).eq("id", matchedDbGuru.id);
+          const { error: reactivateGuruErr } = await supabase
+            .from("guru")
+            .update({ status: "aktif" })
+            .eq("id", matchedDbGuru.id);
+          if (reactivateGuruErr) {
+            console.error("Gagal mereaktivasi guru KBM:", reactivateGuruErr);
+            warnings.push(`Gagal mengaktifkan kembali guru "${matchedDbGuru.nama}".`);
+          }
         }
 
         const existingAkun = existingAkunByGuruId.get(matchedDbGuru.id);
@@ -370,7 +454,14 @@ export async function importExcelData(data: ParsedData) {
           if (existingAkun.id && !reactivatedGhostAkunIds.has(existingAkun.id)) {
             reactivatedGhostAkunIds.add(existingAkun.id);
             existingAkun.status = "aktif";
-            await supabase.from("akun").update({ status: "aktif" }).eq("id", existingAkun.id);
+            const { error: reactivateAkunErr } = await supabase
+              .from("akun")
+              .update({ status: "aktif" })
+              .eq("id", existingAkun.id);
+            if (reactivateAkunErr) {
+              console.error("Gagal mereaktivasi akun guru KBM:", reactivateAkunErr);
+              warnings.push(`Gagal mengaktifkan kembali akun "${existingAkun.username}".`);
+            }
           }
         }
       }
@@ -398,6 +489,7 @@ export async function importExcelData(data: ParsedData) {
 
       if (ghostErr) {
         console.error("Gagal batch insert guru luar PTK:", ghostErr);
+        warnings.push(`Gagal menambahkan ${ghostGurusToInsert.length} guru dari jadwal KBM yang tidak tercatat di sheet Data Guru.`);
       } else if (insertedGhostGurus) {
         ghostGurusInsertedCount = insertedGhostGurus.length;
         const ghostAkunsToInsert: any[] = [];
@@ -428,8 +520,12 @@ export async function importExcelData(data: ParsedData) {
             .insert(ghostAkunsToInsert);
           if (ghostAkunErr) {
             console.error("Gagal batch insert akun guru luar PTK:", ghostAkunErr);
+            warnings.push(`Gagal membuat ${ghostAkunsToInsert.length} akun untuk guru tambahan dari jadwal KBM.`);
           } else {
             ghostAkunsInsertedCount = ghostAkunsToInsert.length;
+            for (const a of ghostAkunsToInsert) {
+              newUsernames.push(a.username);
+            }
           }
         }
       }
@@ -461,8 +557,18 @@ export async function importExcelData(data: ParsedData) {
     const jadwalsToInsert: any[] = [];
     const jadwalsToUpdate: { id: string; guru_id: string; mata_pelajaran: string; status?: string }[] = [];
     const inFlightSlotSet = new Set<string>();
+    const resolvedJadwalsForConflictCheck: {
+      guruId: string;
+      guruNama: string;
+      kelasNama: string;
+      hari: string;
+      jamMulai: string;
+      jamSelesai: string;
+    }[] = [];
+    let skippedInvalidTimeJadwal = 0;
 
-    for (const j of data.jadwals) {
+    for (const j of validDayJadwals) {
+      if (!j || !j.guruKode || !j.mapelKode || !j.kelasNama) continue;
       const namaGuruDiLegenda = data.legendaGuru[j.guruKode];
       const namaMapelDiLegenda = data.legendaMapel[j.mapelKode] || j.mapelKode;
       const kelasId = dbKelasMap.get(normKelas(j.kelasNama));
@@ -475,6 +581,24 @@ export async function importExcelData(data: ParsedData) {
       const hariEnum = j.hari.toLowerCase();
       const jamMulaiNorm = normalizeTimeString(j.jamMulai);
       const jamSelesaiNorm = normalizeTimeString(j.jamSelesai);
+
+      if (
+        !TIME_HHMMSS_REGEX.test(jamMulaiNorm) ||
+        !TIME_HHMMSS_REGEX.test(jamSelesaiNorm) ||
+        jamMulaiNorm >= jamSelesaiNorm
+      ) {
+        skippedInvalidTimeJadwal++;
+        continue;
+      }
+
+      resolvedJadwalsForConflictCheck.push({
+        guruId: guruDb.id,
+        guruNama: guruDb.nama,
+        kelasNama: normKelas(j.kelasNama),
+        hari: hariEnum,
+        jamMulai: jamMulaiNorm,
+        jamSelesai: jamSelesaiNorm,
+      });
 
       const exactKey = `${guruDb.id}-${kelasId}-${normMapel(namaMapelDiLegenda)}-${hariEnum}-${jamMulaiNorm}-${jamSelesaiNorm}`;
       const slotKey = `${kelasId}-${hariEnum}-${jamMulaiNorm}-${jamSelesaiNorm}`;
@@ -525,9 +649,24 @@ export async function importExcelData(data: ParsedData) {
       }
     }
 
+    if (skippedInvalidTimeJadwal > 0) {
+      warnings.push(
+        `${skippedInvalidTimeJadwal} baris jadwal dilewati karena format waktu tidak valid atau jam mulai ≥ jam selesai.`
+      );
+    }
+
+    // Deteksi peringatan bentrok jadwal guru yang sama di 2 kelas berbeda pada waktu beririsan
+    const conflictWarnings = detectTeacherScheduleConflicts(resolvedJadwalsForConflictCheck);
+    if (conflictWarnings.length > 0) {
+      warnings.push(...conflictWarnings.slice(0, 10));
+      if (conflictWarnings.length > 10) {
+        warnings.push(`...dan ${conflictWarnings.length - 10} peringatan bentrok jadwal guru lainnya.`);
+      }
+    }
+
     // Jalankan update jadwal secara paralel jika ada pembaruan slot atau re-aktivasi status
     if (jadwalsToUpdate.length > 0) {
-      await Promise.all(
+      const jadwalUpdateResults = await Promise.all(
         jadwalsToUpdate.map((j) => {
           const { id, ...dataToUpdate } = j;
           return supabase
@@ -536,6 +675,11 @@ export async function importExcelData(data: ParsedData) {
             .eq("id", id);
         })
       );
+      const failedJadwalUpdates = jadwalUpdateResults.filter((r) => r.error);
+      if (failedJadwalUpdates.length > 0) {
+        console.error("Gagal memperbarui sebagian jadwal:", failedJadwalUpdates.map((r) => r.error?.message));
+        warnings.push(`${failedJadwalUpdates.length} pembaruan jadwal gagal disimpan.`);
+      }
     }
 
     // Batch insert jadwal baru
@@ -559,12 +703,15 @@ export async function importExcelData(data: ParsedData) {
       stats: {
         gurusInserted: gurusToInsert.length + ghostGurusInsertedCount,
         gurusUpdated: gurusToUpdate.length + reactivatedGhostGuruIds.size,
-        akunsInserted: akunsToInsert.length + ghostAkunsInsertedCount,
+        akunsInserted: akunsInsertedCount + ghostAkunsInsertedCount,
         akunsUpdated: akunsToUpdate.length + reactivatedGhostAkunIds.size,
         kelasesInserted: kelasesToInsert.length,
         jadwalsInserted: jadwalsToInsert.length,
         jadwalsUpdated: jadwalsToUpdate.length,
       },
+      warnings,
+      skippedWeekendJadwal,
+      newUsernames,
     };
   } catch (error: any) {
     return { success: false, error: handleActionError(error, "importKbmDanPtkAction", "Terjadi kesalahan saat memproses data import.") };

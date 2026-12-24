@@ -18,26 +18,63 @@ import {
 import { importExcelData, ParsedData } from "@/actions/import";
 import { parseExcelWorkbook } from "@/lib/excel-parser";
 
+const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+const ALLOWED_EXTENSIONS = [".xlsx", ".xls"];
+
 export default function ImportDataPage() {
   const [fileWorkbook, setFileWorkbook] = useState<File | null>(null);
   const [parsedData, setParsedData] = useState<ParsedData | null>(null);
   const [skippedPtkGurus, setSkippedPtkGurus] = useState<ParsedData["ptk"]>([]);
   const [selectedExtraPtkNames, setSelectedExtraPtkNames] = useState<string[]>([]);
   const [kbmOnlyGurus, setKbmOnlyGurus] = useState<{ kode: string; nama: string }[]>([]);
+  const [skippedWeekendJadwal, setSkippedWeekendJadwal] = useState(0);
   const [showSkippedAccordion, setShowSkippedAccordion] = useState(false);
 
   const [isParsing, setIsParsing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [importSuccess, setImportSuccess] = useState(false);
   const [importStats, setImportStats] = useState<any>(null);
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  const [newUsernames, setNewUsernames] = useState<string[]>([]);
   const [importError, setImportError] = useState("");
+
+  const validateFileSelection = (file: File): string | null => {
+    const lowerName = file.name.toLowerCase();
+    const isAllowedExt = ALLOWED_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+    if (!isAllowedExt) {
+      return "Format file tidak didukung. Harap unggah file Excel (.xlsx atau .xls).";
+    }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      return "Ukuran file melebihi batas maksimal 15 MB. Silakan perkecil ukuran file terlebih dahulu.";
+    }
+    if (file.size === 0) {
+      return "File yang dipilih kosong.";
+    }
+    return null;
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      setFileWorkbook(e.target.files[0]);
+      const selected = e.target.files[0];
+      const validationErr = validateFileSelection(selected);
+      if (validationErr) {
+        setFileWorkbook(null);
+        setParsedData(null);
+        setImportSuccess(false);
+        setImportStats(null);
+        setImportWarnings([]);
+        setNewUsernames([]);
+        setImportError(validationErr);
+        e.target.value = "";
+        return;
+      }
+      setFileWorkbook(selected);
       setParsedData(null);
       setImportSuccess(false);
       setImportStats(null);
+      setImportWarnings([]);
+      setNewUsernames([]);
+      setSkippedWeekendJadwal(0);
       setImportError("");
     }
   };
@@ -47,6 +84,9 @@ export default function ImportDataPage() {
     setParsedData(null);
     setImportSuccess(false);
     setImportStats(null);
+    setImportWarnings([]);
+    setNewUsernames([]);
+    setSkippedWeekendJadwal(0);
     setImportError("");
   };
 
@@ -62,9 +102,17 @@ export default function ImportDataPage() {
       return;
     }
 
+    const validationErr = validateFileSelection(fileWorkbook);
+    if (validationErr) {
+      setImportError(validationErr);
+      return;
+    }
+
     setIsParsing(true);
     setImportSuccess(false);
     setImportStats(null);
+    setImportWarnings([]);
+    setNewUsernames([]);
     setImportError("");
 
     try {
@@ -77,6 +125,7 @@ export default function ImportDataPage() {
       setParsedData(result.data);
       setSkippedPtkGurus(result.skippedPtkGurus || []);
       setKbmOnlyGurus(result.kbmOnlyGurus || []);
+      setSkippedWeekendJadwal(result.skippedWeekendJadwal || 0);
       setSelectedExtraPtkNames([]);
       setShowSkippedAccordion(false);
     } catch (err: any) {
@@ -93,10 +142,14 @@ export default function ImportDataPage() {
     setImportError("");
     setImportSuccess(false);
     setImportStats(null);
+    setImportWarnings([]);
+    setNewUsernames([]);
 
     try {
-      // Gabungkan guru aktif KBM dari PTK dengan guru non-KBM yang dipilih admin (jika ada)
-      const extraPtks = skippedPtkGurus.filter((p) => selectedExtraPtkNames.includes(p.nama));
+      // Gabungkan guru aktif KBM dari PTK dengan guru non-KBM yang dipilih admin (forceInclude agar tidak terfilter oleh jenisPtk)
+      const extraPtks = skippedPtkGurus
+        .filter((p) => selectedExtraPtkNames.includes(p.nama))
+        .map((p) => ({ ...p, forceInclude: true }));
       const finalPtkList = [...parsedData.ptk, ...extraPtks];
 
       const result = await importExcelData({
@@ -107,10 +160,13 @@ export default function ImportDataPage() {
       if (result.success) {
         setImportSuccess(true);
         setImportStats(result.stats || null);
+        setImportWarnings(result.warnings || []);
+        setNewUsernames(result.newUsernames || []);
         setParsedData(null);
         setSkippedPtkGurus([]);
         setSelectedExtraPtkNames([]);
         setKbmOnlyGurus([]);
+        setSkippedWeekendJadwal(0);
         setFileWorkbook(null);
       } else {
         throw new Error(result.error);
@@ -190,7 +246,7 @@ export default function ImportDataPage() {
             >
               <input
                 type="file"
-                accept=".xlsx, .xls, .csv"
+                accept=".xlsx, .xls"
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                 onChange={handleFileChange}
               />
@@ -259,26 +315,66 @@ export default function ImportDataPage() {
 
           {/* Success Alert */}
           {importSuccess && (
-            <div className="mt-6 p-4 sm:p-5 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-start gap-3.5 text-emerald-800">
-              <CheckCircle2 className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 text-emerald-600 mt-0.5" />
-              <div className="space-y-1">
-                <p className="text-sm sm:text-[15px] font-bold text-emerald-950">
-                  Import Berhasil
-                </p>
-                {importStats && (
-                  <div className="pt-1.5 flex flex-wrap gap-2 text-xs font-semibold text-emerald-900">
-                    <span className="px-2.5 py-1 rounded-lg bg-emerald-100">
-                      Guru: +{importStats.gurusInserted} baru
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-emerald-100">
-                      Kelas: +{importStats.kelasesInserted} baru
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-emerald-100">
-                      Jadwal: +{importStats.jadwalsInserted} baru
-                    </span>
-                  </div>
-                )}
+            <div className="mt-6 space-y-3">
+              <div className="p-4 sm:p-5 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-start gap-3.5 text-emerald-800">
+                <CheckCircle2 className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 text-emerald-600 mt-0.5" />
+                <div className="space-y-1 flex-1 min-w-0">
+                  <p className="text-sm sm:text-[15px] font-bold text-emerald-950">
+                    Import Berhasil
+                  </p>
+                  {importStats && (
+                    <div className="pt-1.5 flex flex-wrap gap-2 text-xs font-semibold text-emerald-900">
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-100">
+                        Guru: +{importStats.gurusInserted} baru
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-100">
+                        Kelas: +{importStats.kelasesInserted} baru
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-100">
+                        Jadwal: +{importStats.jadwalsInserted} baru
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-100">
+                        Akun: +{importStats.akunsInserted} baru
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
+
+              {newUsernames.length > 0 && (
+                <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs text-blue-900 space-y-2">
+                  <p className="font-bold">
+                    Daftar username baru ({newUsernames.length} akun)
+                  </p>
+                  <p className="text-blue-700 leading-relaxed">
+                    Bagikan username berikut ke guru terkait dan ingatkan untuk segera mengganti kata sandi default melalui menu Pengaturan Akun.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 max-h-[120px] overflow-y-auto pt-1">
+                    {newUsernames.map((uname) => (
+                      <span
+                        key={uname}
+                        className="px-2 py-0.5 rounded-md bg-white border border-blue-200 font-mono text-[11px] text-blue-800"
+                      >
+                        {uname}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {importWarnings.length > 0 && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-amber-950">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Catatan & Peringatan ({importWarnings.length})</span>
+                  </div>
+                  <ul className="list-disc pl-5 space-y-1 text-amber-800 leading-relaxed max-h-[160px] overflow-y-auto">
+                    {importWarnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -348,6 +444,16 @@ export default function ImportDataPage() {
                   <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                   <p>
                     <strong>{kbmOnlyGurus.length} guru</strong> di jadwal belum terdaftar di Data Guru (akan dibuatkan akun otomatis).
+                  </p>
+                </div>
+              )}
+
+              {/* Catatan Jadwal Akhir Pekan Dilewati */}
+              {skippedWeekendJadwal > 0 && (
+                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-amber-800 leading-relaxed flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <p>
+                    <strong>{skippedWeekendJadwal} baris jadwal</strong> di luar hari Senin–Jumat (mis. Sabtu) akan dilewati karena sistem hanya mendukung hari kerja Senin–Jumat.
                   </p>
                 </div>
               )}

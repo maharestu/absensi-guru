@@ -71,7 +71,11 @@ import {
   isWaktuDalamJadwal,
   ekstrakTingkatKelas,
 } from "@/lib/monitoring";
-import { parseExcelWorkbookData } from "@/lib/excel-parser";
+import {
+  parseExcelWorkbookData,
+  filterValidHariJadwal,
+  detectTeacherScheduleConflicts,
+} from "@/lib/excel-parser";
 import * as XLSX from "xlsx-js-style";
 
 // Struktur data pelaporan pengujian
@@ -3621,7 +3625,7 @@ async function runAllTests() {
     : "";
   const isImportStatsAccurate =
     importActionContent.includes("gurusToInsert.length + ghostGurusInsertedCount") &&
-    importActionContent.includes("akunsToInsert.length + ghostAkunsInsertedCount");
+    importActionContent.includes("akunsInsertedCount + ghostAkunsInsertedCount");
 
   assert(
     s36,
@@ -3630,6 +3634,95 @@ async function runAllTests() {
     "Memvalidasi perhitungan stats.gurusInserted dan stats.akunsInserted mengakumulasi seluruh guru yang di-insert",
     isImportStatsAccurate,
     "Statistik import backend berhasil menggabungkan guru PTK dan guru luar PTK ke dalam metrik gurusInserted."
+  );
+
+  // TC-EXCEL-08: Penyaringan Hari di Luar Senin-Jumat (mis. Sabtu) agar Sesuai ENUM DB
+  const weekendFiltered = filterValidHariJadwal([
+    { hari: "senin", id: "1" },
+    { hari: "Sabtu", id: "2" },
+    { hari: "minggu", id: "3" },
+    { hari: "jumat", id: "4" },
+  ]);
+  const isWeekendFilterOk =
+    weekendFiltered.valid.length === 2 &&
+    weekendFiltered.skippedCount === 2 &&
+    weekendFiltered.valid.every((j) => j.hari === "senin" || j.hari === "jumat");
+  assert(
+    s36,
+    "TC-EXCEL-08",
+    "Penyaringan Hari Jadwal di Luar Senin–Jumat (Proteksi ENUM DB)",
+    "Daftar jadwal campuran Senin, Sabtu, Minggu, Jumat",
+    isWeekendFilterOk,
+    "Jadwal Sabtu/Minggu dilewati aman (skippedCount=2) sehingga insert Senin–Jumat tidak gagal."
+  );
+
+  // TC-EXCEL-09: Deteksi Bentrok Jadwal Guru yang Sama di 2 Kelas Berbeda
+  const detectedConflicts = detectTeacherScheduleConflicts([
+    {
+      guruId: "g1",
+      guruNama: "Budi Santoso",
+      kelasNama: "7A",
+      hari: "senin",
+      jamMulai: "07:00:00",
+      jamSelesai: "08:30:00",
+    },
+    {
+      guruId: "g1",
+      guruNama: "Budi Santoso",
+      kelasNama: "8B",
+      hari: "senin",
+      jamMulai: "08:00:00",
+      jamSelesai: "09:30:00",
+    },
+    {
+      guruId: "g1",
+      guruNama: "Budi Santoso",
+      kelasNama: "9C",
+      hari: "senin",
+      jamMulai: "09:30:00",
+      jamSelesai: "11:00:00",
+    },
+  ]);
+  assert(
+    s36,
+    "TC-EXCEL-09",
+    "Deteksi Peringatan Bentrok Jadwal Guru pada Jam Beririsan",
+    "Guru sama di 7A (07:00-08:30) dan 8B (08:00-09:30), normal di 9C (09:30-11:00)",
+    detectedConflicts.length === 1 && detectedConflicts[0].includes("7A") && detectedConflicts[0].includes("8B"),
+    "Tepat 1 konflik beririsan (7A vs 8B) terdeteksi tanpa false positive pada jadwal berurutan 9C."
+  );
+
+  // TC-EXCEL-10: Force Include Non-KBM & Validasi Ukuran/Ekstensi File di UI Import
+  const isForceIncludeAndFileCheckOk =
+    importActionContent.includes("forceInclude") &&
+    importActionContent.includes("validateParsedPayload") &&
+    importPageContent.includes("forceInclude: true") &&
+    importPageContent.includes("MAX_FILE_SIZE_BYTES") &&
+    importPageContent.includes('accept=".xlsx, .xls"') &&
+    !importPageContent.includes(".csv");
+  assert(
+    s36,
+    "TC-EXCEL-10",
+    "Force Include Non-KBM & Validasi Ekstensi/Ukuran File 15 MB",
+    "Cek flag forceInclude, validateParsedPayload server, dan pembatasan .xlsx/.xls 15 MB di UI",
+    isForceIncludeAndFileCheckOk,
+    "Guru non-KBM yang dicentang tidak terfilter diam-diam dan file CSV/>15MB ditolak di UI."
+  );
+
+  // TC-EXCEL-11: Deteksi Error Parsial (No Silent Failures) & Akun Baru Pasca-Import
+  const isNoSilentFailOk =
+    importActionContent.includes("failedGuruUpdates") &&
+    importActionContent.includes("failedAkunUpdates") &&
+    importActionContent.includes("failedJadwalUpdates") &&
+    importActionContent.includes("newUsernames") &&
+    importActionContent.includes("warnings");
+  assert(
+    s36,
+    "TC-EXCEL-11",
+    "Deteksi Error Update Parsial & Ringkasan Username Baru",
+    "Memastikan seluruh Promise.all update memeriksa error dan mengembalikan warnings + newUsernames",
+    isNoSilentFailOk,
+    "Error update guru/akun/jadwal tertangkap ke daftar warnings dan daftar username baru tersedia."
   );
 
   // ============================================================================

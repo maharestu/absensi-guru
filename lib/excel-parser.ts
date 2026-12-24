@@ -11,11 +11,100 @@ export type ParsedWorkbookResult = {
   data?: ParsedData;
   skippedPtkGurus?: ParsedData["ptk"];
   kbmOnlyGurus?: { kode: string; nama: string }[];
+  skippedWeekendJadwal?: number;
   detectedSheets?: {
     ptkSheetName?: string;
     kbmSheetName?: string;
   };
 };
+
+export const VALID_HARI_JADWAL = ["senin", "selasa", "rabu", "kamis", "jumat"] as const;
+
+export function filterValidHariJadwal<T extends { hari: string }>(jadwals: T[]): {
+  valid: T[];
+  skippedCount: number;
+} {
+  const validSet = new Set<string>(VALID_HARI_JADWAL);
+  const valid: T[] = [];
+  let skippedCount = 0;
+
+  for (const j of jadwals) {
+    const hariNorm = String(j.hari || "").trim().toLowerCase();
+    if (validSet.has(hariNorm)) {
+      valid.push({ ...j, hari: hariNorm });
+    } else {
+      skippedCount++;
+    }
+  }
+
+  return { valid, skippedCount };
+}
+
+export function detectTeacherScheduleConflicts(
+  jadwals: {
+    guruId: string;
+    guruNama: string;
+    kelasNama: string;
+    hari: string;
+    jamMulai: string;
+    jamSelesai: string;
+  }[]
+): string[] {
+  const toMinutes = (t: string): number => {
+    const [h, m] = String(t || "00:00").split(":").map(Number);
+    return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
+  };
+
+  const byGuruHari = new Map<string, typeof jadwals>();
+  for (const j of jadwals) {
+    const key = `${j.guruId}_${j.hari.toLowerCase()}`;
+    const list = byGuruHari.get(key) || [];
+    list.push(j);
+    byGuruHari.set(key, list);
+  }
+
+  const conflicts: string[] = [];
+  const seenPairs = new Set<string>();
+
+  for (const list of byGuruHari.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => toMinutes(a.jamMulai) - toMinutes(b.jamMulai));
+
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      const aStart = toMinutes(a.jamMulai);
+      const aEnd = toMinutes(a.jamSelesai);
+      for (let k = i + 1; k < list.length; k++) {
+        const b = list[k];
+        const bStart = toMinutes(b.jamMulai);
+        const bEnd = toMinutes(b.jamSelesai);
+
+        // Jika sudah tidak beririsan (b mulai >= a selesai), lanjut ke i berikutnya
+        if (bStart >= aEnd) break;
+
+        if (a.kelasNama !== b.kelasNama && aStart < bEnd && bStart < aEnd) {
+          const pairKey = [
+            a.guruId,
+            a.hari,
+            `${a.kelasNama}:${a.jamMulai}-${a.jamSelesai}`,
+            `${b.kelasNama}:${b.jamMulai}-${b.jamSelesai}`,
+          ]
+            .sort()
+            .join("|");
+          if (seenPairs.has(pairKey)) continue;
+          seenPairs.add(pairKey);
+
+          const hariCap = a.hari.charAt(0).toUpperCase() + a.hari.slice(1);
+          conflicts.push(
+            `Bentrok jadwal guru "${a.guruNama}" pada hari ${hariCap}: kelas ${a.kelasNama} (${a.jamMulai.slice(0, 5)}-${a.jamSelesai.slice(0, 5)}) dan kelas ${b.kelasNama} (${b.jamMulai.slice(0, 5)}-${b.jamSelesai.slice(0, 5)}).`
+          );
+        }
+      }
+    }
+  }
+
+  return conflicts;
+}
 
 /**
  * Normalisasi string nama kelas ke bentuk standar huruf besar tanpa spasi berlebih.
@@ -524,10 +613,14 @@ export function parseExcelWorkbookData(wb: WorkBook): ParsedWorkbookResult {
     }
   }
 
+  // Saring jadwal di luar ENUM hari_jadwal database (senin-jumat) agar tidak menggagalkan insert
+  const { valid: validJadwalsList, skippedCount: skippedWeekendJadwal } =
+    filterValidHariJadwal(jadwalsList);
+
   // ==========================================================================
   // 4. PEMILAHAN & FILTER GURU AKTIF KBM
   // ==========================================================================
-  const activeGuruCodes = new Set(jadwalsList.map((j) => j.guruKode));
+  const activeGuruCodes = new Set(validJadwalsList.map((j) => j.guruKode));
   const activeKbmEntries = Object.entries(legendaGuru).filter(([kode]) => activeGuruCodes.has(kode));
   const activeKbmNames = activeKbmEntries.map(([, nama]) => nama);
 
@@ -559,10 +652,11 @@ export function parseExcelWorkbookData(wb: WorkBook): ParsedWorkbookResult {
       legendaGuru,
       legendaMapel,
       kelases: kelasesList,
-      jadwals: jadwalsList,
+      jadwals: validJadwalsList,
     },
     skippedPtkGurus: skippedPtkList,
     kbmOnlyGurus: kbmOnlyList,
+    skippedWeekendJadwal,
     detectedSheets: {
       ptkSheetName,
       kbmSheetName,
